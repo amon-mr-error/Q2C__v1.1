@@ -6,271 +6,442 @@ A user-friendly interface for PDF text extraction and chunking.
 import streamlit as st
 import pandas as pd
 import json
-import os
 from io import BytesIO, StringIO
 from typing import List, Dict, Union, Optional
-from dotenv import load_dotenv
 
-# Import the ingest module
+# Import the ingest module from the same directory
 from ingest import ingest_pdf, extract_text_from_pdf
-from mistral_keys import get_mistral_api_key, get_mistral_api_keys
 
-# Load environment variables
-load_dotenv()
 
 # -----------------------------------------------------------------------------
-# Page Configuration & Styles
+# Page Configuration
 # -----------------------------------------------------------------------------
 st.set_page_config(
-    page_title="Q2C - Intelligent RAG",
-    page_icon="🧠",
+    page_title="Query2Clause | PDF Q&A",
+    page_icon="📄",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-def local_css():
-    with open("ux.css") as f:
-        st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
 
-local_css()
+if st.sidebar.radio("Workspace", ["PDF assistant", "Document tools"]) == "PDF assistant":
+    from assistant_ui import render
+    render()
+    st.stop()
+
 
 # -----------------------------------------------------------------------------
 # Helper Functions
 # -----------------------------------------------------------------------------
 def count_words(text: str) -> int:
+    """Count words in a text string."""
     return len(text.split())
 
+def count_chars(text: str) -> int:
+    """Count characters in a text string."""
+    return len(text)
+
 def convert_df_to_csv(df: pd.DataFrame) -> str:
+    """Convert DataFrame to CSV format for download."""
     return df.to_csv(index=True)
 
 def create_json_export(chunks: List[Dict]) -> bytes:
+    """Create JSON export of chunks."""
     return json.dumps(chunks, indent=2).encode('utf-8')
 
-# -----------------------------------------------------------------------------
-# Sidebar & Initial Setup
-# -----------------------------------------------------------------------------
-with st.sidebar:
-    st.image("https://img.icons8.com/fluent/96/000000/artificial-intelligence.png", width=60)
-    st.markdown("### Q2C")
-    st.caption("v2.0 • Mistral RAG Engine")
-    
-    st.divider()
-    
-    st.markdown("#### ⚙️ Configuration")
-    with st.expander("Processing Settings", expanded=False):
-        chunk_size = st.slider("Chunk Size", 100, 5000, 1000, 100)
-        overlap = st.slider("Overlap", 0, 1000, 200, 50)
-        top_k = st.slider("Top-K Results", 4, 10, 6, 1,
-                          help="Number of passages retrieved per query")
-        search_type = st.radio("Search Mode", ["mmr", "similarity"], index=0,
-                               help="MMR diversifies results; Similarity is pure cosine")
-        password = st.text_input("PDF Password", type="password")
-        if overlap >= chunk_size:
-            st.error("Overlap must be < Chunk Size")
-
-    mistral_api_key = get_mistral_api_key()
-    available_keys = get_mistral_api_keys()
-    if not mistral_api_key:
-        st.warning("No Mistral API key found. The app will fall back to the local CPU model.")
-    elif len(available_keys) > 1:
-        st.caption(f"Loaded {len(available_keys)} Mistral keys; using the primary key.")
-    
-    st.divider()
-    
-    if st.button("🗑️ Clear Conversation", type="secondary"):
-        st.session_state.messages = []
-        st.rerun()
-
-    st.caption("Powered by LangGraph & Mistral")
+def create_text_export(chunks: List[Dict]) -> str:
+    """Create plain text export of all chunks."""
+    text_parts = []
+    for i, chunk in enumerate(chunks):
+        text_parts.append(f"--- Chunk {i+1} (Page {chunk['meta']['page'] + 1}) ---\n")
+        text_parts.append(chunk['text'])
+        text_parts.append("\n\n")
+    return ''.join(text_parts)
 
 # -----------------------------------------------------------------------------
-# Main Application Logic
+# Sidebar - Configuration
 # -----------------------------------------------------------------------------
+st.sidebar.header("⚙️ Configuration")
 
-# Initialize Session State
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-if "processed" not in st.session_state:
-    st.session_state.processed = False
+st.sidebar.subheader("Chunking Parameters")
 
-# Layout
-st.title("Query2Clause")
-st.markdown("#### Intelligent Document Analysis & Reasoning")
+chunk_size = st.sidebar.slider(
+    "Chunk Size",
+    min_value=100,
+    max_value=5000,
+    value=1000,
+    step=100,
+    help="Number of characters per chunk"
+)
 
-# Tab Navigation
-tab_main, tab_data = st.tabs(["💬 Assistant", "📂 Documents & Data"])
+overlap = st.sidebar.slider(
+    "Overlap Size",
+    min_value=0,
+    max_value=1000,
+    value=200,
+    step=50,
+    help="Number of characters to overlap between chunks"
+)
 
-# -----------------------------------------------------------------------------
-# TAB 1: Chat Assistant
-# -----------------------------------------------------------------------------
-with tab_main:
-    # Check if data is ready
-    if not st.session_state.processed:
-        st.info("👋 Welcome! Please upload documents in the **Documents** tab to start.")
-        
-        # Quick access to upload if empty
-        with st.expander("🚀 Quick Upload", expanded=True):
-            uploaded_files = st.file_uploader("Upload PDFs", type=["pdf"], accept_multiple_files=True)
-            if uploaded_files:
-                if st.button("Process Docs", type="primary"):
-                    with st.status("Processing documents...", expanded=True) as status:
-                        all_chunks = []
-                        for file in uploaded_files:
-                            status.write(f"Reading {file.name}...")
-                            bytes_data = file.getvalue()
-                            chunks = ingest_pdf(bytes_data, chunk_size, overlap, password if password else None)
-                            for c in chunks:
-                                c['meta']['filename'] = file.name
-                            all_chunks.extend(chunks)
-                        
-                        st.session_state.chunks = all_chunks
-                        st.session_state.processed = True
-                        
-                        # Build Graph
-                        status.write("Building Knowledge Graph...")
-                        try:
-                            import graph_rag
-                            rag_graph = graph_rag.RAGGraph(
-                                all_chunks,
-                                api_key=mistral_api_key,
-                                k=top_k,
-                                search_type=search_type,
-                            )
-                            st.session_state.rag_graph = rag_graph
-                            status.update(label="✅ Ready to Chat!", state="complete", expanded=False)
-                            st.rerun()
-                        except Exception as e:
-                            status.update(label="⚠️ Graph Build Failed", state="error")
-                            st.error(f"Error: {e}")
+# Validation
+if overlap >= chunk_size:
+    st.sidebar.error(f"⚠️ Overlap ({overlap}) must be smaller than chunk size ({chunk_size})")
+else:
+    st.sidebar.success(f"✓ Valid configuration")
 
-    else:
-        # Chat Interface
-        for msg in st.session_state.messages:
-            with st.chat_message(msg["role"]):
-                st.markdown(msg["content"])
-                if "sources" in msg:
-                    with st.expander("📚 Sources"):
-                        for idx, doc in enumerate(msg["sources"]):
-                            st.markdown(f"**Source {idx+1}** (Page {doc.metadata.get('page', '?')+1})")
-                            st.markdown(f"```text\n{doc.page_content}\n```")
+st.sidebar.subheader("PDF Password (Optional)")
+password = st.sidebar.text_input("Password for encrypted PDFs", type="password")
 
-        if prompt := st.chat_input("Ask a question about your documents..."):
-            st.session_state.messages.append({"role": "user", "content": prompt})
-            with st.chat_message("user"):
-                st.markdown(prompt)
-
-            with st.chat_message("assistant"):
-                if 'rag_graph' not in st.session_state:
-                    st.error("Knowledge Graph not initialized. Please re-process documents.")
-                else:
-                    try:
-                        # ── Phase 1: Rewrite + Retrieve (show spinner) ──────────
-                        with st.status("⚡ Retrieving relevant passages…", expanded=False) as status:
-                            stream = st.session_state.rag_graph.stream_run(prompt)
-
-                            # First event is always the metadata dict
-                            meta = next(iter(stream))
-                            docs       = meta.get("documents", [])
-                            rewritten  = meta.get("rewritten", False)
-                            used_query = meta.get("question", prompt)
-
-                            # Update status now that retrieval is done
-                            count = len(docs)
-                            status.update(
-                                label=f"✅ Retrieved {count} relevant passage{'s' if count != 1 else ''}",
-                                state="complete",
-                                expanded=False,
-                            )
-
-                        # Show rewritten query hint immediately
-                        if rewritten and used_query != prompt:
-                            st.info(f"🔍 **Query optimised to:** *{used_query}*")
-
-                        # Show sources panel above the answer (populated before generation)
-                        if docs:
-                            with st.expander(f"📚 Sources Referenced ({count} passages)"):
-                                for idx, doc in enumerate(docs):
-                                    page_no = doc.metadata.get("page", -1) + 1
-                                    fname   = doc.metadata.get("filename", "document")
-                                    st.caption(f"**Source {idx+1}** • {fname} • Page {page_no}")
-                                    st.code(doc.page_content, language="text")
-                        else:
-                            st.warning("⚠️ No sufficiently relevant passages found.")
-
-                        # ── Phase 2: Streaming generation ──────────────────────
-                        answer_parts = []
-                        answer_placeholder = st.empty()
-
-                        for event in stream:     # consume remaining token / done events
-                            if event.get("type") == "token":
-                                answer_parts.append(event["content"])
-                                # Update display with every token chunk
-                                answer_placeholder.markdown("".join(answer_parts) + "▌")
-                            elif event.get("type") == "done":
-                                break
-
-                        full_answer = "".join(answer_parts)
-                        answer_placeholder.markdown(full_answer)   # final render (no cursor)
-
-                        # Save to history
-                        st.session_state.messages.append({
-                            "role": "assistant",
-                            "content": full_answer,
-                            "sources": docs,
-                            "rewritten_query": used_query if rewritten else None,
-                        })
-
-                    except Exception as e:
-                        st.error(f"An error occurred: {str(e)}")
+st.sidebar.markdown("---")
+st.sidebar.markdown("### About")
+st.sidebar.info(
+    "**Q2C PDF Ingestion**\n\n"
+    "Upload PDF files, extract text, and create chunks for embedding models.\n\n"
+    "Built with ❤️ using Streamlit"
+)
 
 
 # -----------------------------------------------------------------------------
-# TAB 2: Data Exploration
+# Main Content Area
 # -----------------------------------------------------------------------------
-with tab_data:
-    st.markdown("### 📂 Document Management")
-    
-    col1, col2 = st.columns([1, 2])
-    
-    with col1:
-        st.info("Upload new documents here to update the Knowledge Base.")
-        uploaded_files = st.file_uploader("Add Documents", type=["pdf"], accept_multiple_files=True, key="data_upload")
-        if uploaded_files and st.button("Process & Update", type="primary"):
-             with st.status("Updating Knowledge Base...") as status:
-                all_chunks = []
-                for file in uploaded_files:
-                    status.write(f"Ingesting {file.name}...")
-                    chunks = ingest_pdf(file.getvalue(), chunk_size, overlap, password)
-                    for c in chunks: c['meta']['filename'] = file.name
-                    all_chunks.extend(chunks)
-                
-                st.session_state.chunks = all_chunks
-                st.session_state.processed = True
-                
-                # Rebuild Graph
-                import graph_rag
-                status.write("Rebuilding Graph Index...")
-                rg = graph_rag.RAGGraph(
-                    all_chunks,
-                    api_key=mistral_api_key,
-                    k=top_k,
-                    search_type=search_type,
+st.title("📄 Q2C PDF Ingestion")
+st.markdown("Extract text from PDFs and create overlapping text chunks for downstream processing.")
+
+
+# -----------------------------------------------------------------------------
+# File Upload Section
+# -----------------------------------------------------------------------------
+st.subheader("📤 Upload PDFs")
+
+uploaded_files = st.file_uploader(
+    "Drag and drop PDF files here",
+    type=["pdf"],
+    accept_multiple_files=True,
+    help="Upload one or more PDF files to process"
+)
+
+if uploaded_files:
+    st.success(f"✓ {len(uploaded_files)} file(s) uploaded")
+
+    # Display uploaded files
+    with st.expander("View uploaded files"):
+        for i, uploaded_file in enumerate(uploaded_files):
+            st.text(f"{i+1}. {uploaded_file.name} ({uploaded_file.size / 1024:.1f} KB)")
+
+
+# -----------------------------------------------------------------------------
+# Processing Section
+# -----------------------------------------------------------------------------
+st.subheader("🚀 Process PDFs")
+
+if uploaded_files:
+    process_button = st.button(
+        "📚 Process PDF(s)",
+        type="primary",
+        help="Extract text and create chunks from uploaded PDFs"
+    )
+
+    if process_button and overlap < chunk_size:
+        # Progress bar
+        progress_bar = st.progress(0)
+        status_text = st.empty()
+
+        all_chunks = []
+        total_pages = 0
+
+        try:
+            for i, uploaded_file in enumerate(uploaded_files):
+                status_text.text(f"Processing: {uploaded_file.name}...")
+                progress_bar.progress((i + 0.5) / len(uploaded_files))
+
+                # Read file bytes
+                file_bytes = uploaded_file.getvalue()
+
+                # Process PDF
+                chunks = ingest_pdf(
+                    source=file_bytes,
+                    chunk_size=chunk_size,
+                    overlap=overlap,
+                    password=password if password else None
                 )
-                st.session_state.rag_graph = rg
-                status.update(label="✅ Updated Successfully!", state="complete")
-                st.rerun()
 
+                # Add filename to meta
+                for chunk in chunks:
+                    chunk['meta']['filename'] = uploaded_file.name
+
+                all_chunks.extend(chunks)
+
+                # Count pages
+                try:
+                    from ingest import extract_text_from_pdf
+                    pages = extract_text_from_pdf(file_bytes, password=password if password else None)
+                    total_pages += len(pages)
+                except:
+                    pass
+
+                progress_bar.progress((i + 1) / len(uploaded_files))
+
+            status_text.text(f"✓ Processing complete! Generated {len(all_chunks)} chunks from {total_pages} pages.")
+            progress_bar.progress(100)
+
+            # Store results in session state
+            st.session_state['chunks'] = all_chunks
+            st.session_state['total_pages'] = total_pages
+            st.session_state['processed'] = True
+
+        except Exception as e:
+            st.error(f"❌ Error processing PDFs: {str(e)}")
+            st.session_state['processed'] = False
+
+else:
+    st.info("👆 Upload PDF files to get started")
+
+
+# -----------------------------------------------------------------------------
+# Results Section
+# -----------------------------------------------------------------------------
+if 'processed' in st.session_state and st.session_state['processed']:
+    st.markdown("---")
+    st.subheader("📊 Results")
+
+    chunks = st.session_state['chunks']
+    total_pages = st.session_state['total_pages']
+
+    # Summary Statistics
+    st.markdown("### Summary")
+    col1, col2, col3, col4 = st.columns(4)
+
+    with col1:
+        st.metric("Files Processed", len(uploaded_files))
     with col2:
-        if st.session_state.processed:
-            chunks = st.session_state.chunks
-            st.metric("Total Documents Processed", len(set(c['meta'].get('filename') for c in chunks)))
-            st.metric("Total Text Chunks", len(chunks))
-            
-            with st.expander("🔍 Inspect Chunks"):
-                df = pd.DataFrame([
-                    {"File": c['meta'].get('filename'), "Page": c['meta']['page']+1, "Text": c['text']}
-                    for c in chunks
-                ])
-                st.dataframe(df, use_container_width=True)
-                
-            st.download_button("📥 Export JSON", create_json_export(chunks), "knowledge_base.json", "application/json")
+        st.metric("Total Pages", total_pages)
+    with col3:
+        st.metric("Total Chunks", len(chunks))
+    with col4:
+        avg_chunk_size = sum(len(chunk['text']) for chunk in chunks) / len(chunks) if chunks else 0
+        st.metric("Avg Chunk Size", f"{avg_chunk_size:.0f} chars")
+
+    # Create tabs for different views
+    tab1, tab2, tab3, tab4 = st.tabs(["📋 Chunks Table", "📄 Page View", "🔍 Search", "💾 Export"])
+
+    # Tab 1: Chunks Table
+    with tab1:
+        st.markdown("### All Chunks")
+
+        if chunks:
+            # Create DataFrame
+            df_data = []
+            for i, chunk in enumerate(chunks):
+                df_data.append({
+                    'Chunk #': i + 1,
+                    'Page': chunk['meta']['page'] + 1,
+                    'Filename': chunk['meta'].get('filename', 'Unknown'),
+                    'Text': chunk['text'][:200] + '...' if len(chunk['text']) > 200 else chunk['text'],
+                    'Word Count': count_words(chunk['text']),
+                    'Char Count': count_chars(chunk['text'])
+                })
+
+            df = pd.DataFrame(df_data)
+
+            # Display with pagination
+            page_size = 10
+            total_pages_df = len(df) // page_size + (1 if len(df) % page_size > 0 else 0)
+            page_num = st.number_input("Page", min_value=1, max_value=total_pages_df, value=1)
+
+            start_idx = (page_num - 1) * page_size
+            end_idx = min(start_idx + page_size, len(df))
+
+            st.dataframe(df.iloc[start_idx:end_idx], use_container_width=True)
+
+            with st.expander("View Full Chunk Details"):
+                selected_chunk_idx = st.selectbox("Select Chunk", range(len(chunks)), format_func=lambda x: f"Chunk {x+1} (Page {chunks[x]['meta']['page'] + 1})")
+                if selected_chunk_idx is not None:
+                    chunk = chunks[selected_chunk_idx]
+                    st.markdown(f"**Chunk {selected_chunk_idx + 1}** - Page {chunk['meta']['page'] + 1}")
+                    st.text_area("Full Text", chunk['text'], height=300)
+
+    # Tab 2: Page View
+    with tab2:
+        st.markdown("### Page-by-Page View")
+
+        # Group chunks by page
+        page_data = {}
+        for chunk in chunks:
+            page = chunk['meta']['page'] + 1
+            filename = chunk['meta'].get('filename', 'Unknown')
+            key = f"Page {page} - {filename}"
+            if key not in page_data:
+                page_data[key] = []
+            page_data[key].append(chunk)
+
+        # Display each page
+        for page_key, page_chunks in page_data.items():
+            with st.expander(page_key, expanded=False):
+                st.markdown(f"**{page_key}** - {len(page_chunks)} chunks")
+
+                for i, chunk in enumerate(page_chunks):
+                    chunk_num = chunk['meta']['chunk_index'] + 1
+                    st.markdown(f"**Chunk {chunk_num}** ({count_words(chunk['text'])} words, {count_chars(chunk['text'])} chars)")
+                    st.text(chunk['text'])
+                    if i < len(page_chunks) - 1:
+                        st.divider()
+
+    # Tab 3: Search
+    with tab3:
+        st.markdown("### 🔍 Search Chunks")
+
+        search_query = st.text_input("Search in all chunks", placeholder="Enter search term...")
+
+        if search_query:
+            search_results = []
+            for i, chunk in enumerate(chunks):
+                if search_query.lower() in chunk['text'].lower():
+                    search_results.append({
+                        'Chunk #': i + 1,
+                        'Page': chunk['meta']['page'] + 1,
+                        'Text': chunk['text'],
+                        'Match': chunk['text'].lower().find(search_query.lower())
+                    })
+
+            if search_results:
+                st.success(f"Found {len(search_results)} matches")
+
+                for result in search_results[:10]:  # Limit to 10 results
+                    with st.expander(f"Match in Chunk {result['Chunk #']} (Page {result['Page']})"):
+                        # Highlight the match
+                        text = result['Text']
+                        highlighted = text.replace(
+                            search_query,
+                            f"**{search_query.upper()}**",
+                            1
+                        )
+                        st.markdown(highlighted)
+
+                        if len(search_results) > 10:
+                            st.text(f"... and {len(search_results) - 10} more results")
+            else:
+                st.warning("No matches found")
+
+    # Tab 4: Export
+    with tab4:
+        st.markdown("### 💾 Export Options")
+
+        col1, col2, col3 = st.columns(3)
+
+        # JSON Export
+        with col1:
+            json_data = create_json_export(chunks)
+            st.download_button(
+                label="📥 Download as JSON",
+                data=json_data,
+                file_name="pdf_chunks.json",
+                mime="application/json",
+                help="Download all chunks in JSON format"
+            )
+
+        # CSV Export
+        with col2:
+            df_export = pd.DataFrame([{
+                'chunk_index': i,
+                'page': chunk['meta']['page'] + 1,
+                'filename': chunk['meta'].get('filename', ''),
+                'text': chunk['text']
+            } for i, chunk in enumerate(chunks)])
+
+            csv_data = convert_df_to_csv(df_export)
+            st.download_button(
+                label="📊 Download as CSV",
+                data=csv_data,
+                file_name="pdf_chunks.csv",
+                mime="text/csv",
+                help="Download all chunks in CSV format"
+            )
+
+        # TXT Export
+        with col3:
+            txt_data = create_text_export(chunks)
+            st.download_button(
+                label="📄 Download as TXT",
+                data=txt_data,
+                file_name="pdf_full_text.txt",
+                mime="text/plain",
+                help="Download full text in plain format"
+            )
+
+        # Show preview
+        with st.expander("Preview Export Data"):
+            st.json(chunks[0] if chunks else {}, expanded=False)
+
+    # Tab 5 / RAG QA integration (optional)
+    with st.expander("🤖 RAG QA (Retrieval-Augmented Generation)", expanded=False):
+        st.markdown(
+            "Use an embedding model + FAISS + a text2text generator to answer questions grounded in the uploaded PDFs."
+        )
+
+        rag_enabled = st.checkbox("Enable RAG features (requires optional packages)")
+        if rag_enabled:
+            try:
+                import hf_rag
+
+                embed_model_name = "sentence-transformers/all-MiniLM-L6-v2"
+                gen_model_name = "google/flan-t5-small"
+                top_k = st.number_input("Top-k retrieval", min_value=1, max_value=10, value=4)
+                device = -1
+
+                if st.button("Build RAG Index"):
+                    try:
+                        with st.spinner("Building embeddings and FAISS index (may take a while)..."):
+                            idx, texts, metas, dim = hf_rag.build_faiss_index(chunks, embed_model_name=embed_model_name)
+                            st.session_state['rag_index'] = idx
+                            st.session_state['rag_texts'] = texts
+                            st.session_state['rag_metas'] = metas
+                            st.session_state['rag_embed_model'] = embed_model_name
+                            st.success(f"Index built (dim={dim}). Ready to answer queries.")
+                    except Exception as e:
+                        st.error(f"Error building index: {e}")
+
+                query = st.text_input("Ask a question about the uploaded PDFs")
+                if st.button("Ask") and query:
+                    if 'rag_index' not in st.session_state:
+                        st.error("RAG index not built yet. Click 'Build RAG Index' first.")
+                    else:
+                        try:
+                            with st.spinner("Retrieving passages..."):
+                                results = hf_rag.retrieve(
+                                    st.session_state['rag_index'],
+                                    st.session_state['rag_texts'],
+                                    st.session_state['rag_metas'],
+                                    query,
+                                    embedder=None,
+                                    embed_model_name=st.session_state.get('rag_embed_model', embed_model_name),
+                                    k=top_k,
+                                )
+
+                            prompt = hf_rag.qa_prompt(query, [text for text, _, _ in results])
+
+                            with st.spinner("Generating answer..."):
+                                answer = hf_rag.generate_answer(gen_model_name, prompt, device=device)
+
+                            st.markdown("### Answer")
+                            st.write(answer)
+
+                            st.markdown("### Retrieved Passages (top-k)")
+                            for text, meta, score in results:
+                                st.markdown(f"- Page {meta.get('page', '?')+1} — score {score:.4f}")
+                                st.text(text)
+
+                        except Exception as e:
+                            st.error(f"Error during RAG query: {e}")
+
+            except Exception as e:
+                st.error(f"Optional RAG dependencies are not available: {e}")
+
+
+# -----------------------------------------------------------------------------
+# Footer
+# -----------------------------------------------------------------------------
+st.markdown("---")
+st.markdown(
+    "*Q2C PDF Ingestion - Built with Streamlit*",
+    help="Version 1.0.0"
+)

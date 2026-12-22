@@ -14,6 +14,7 @@ Notes:
   if used without installing them.
 - The functions prefer lazily-instantiated models so import-time is cheap.
 """
+from functools import lru_cache
 from typing import List, Tuple, Dict, Any, Optional
 
 
@@ -37,14 +38,19 @@ def _ensure_faiss():
     return faiss
 
 
-def _ensure_transformers():
-    try:
-        from transformers import pipeline
-    except Exception as e:
-        raise ImportError(
-            "transformers is required for generation. Install with: pip install transformers"
-        ) from e
-    return pipeline
+@lru_cache(maxsize=1)
+def _local_generator(model_name, device):
+    from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    model = AutoModelForSeq2SeqLM.from_pretrained(model_name)
+    model.to("cpu" if device < 0 else f"cuda:{device}")
+    return tokenizer, model.eval()
+
+
+def qa_prompt(question, passages):
+    # Keep the question and highest-ranked passages when truncating.
+    return f"question: {question} context: " + "\n".join(passages)
 
 
 def build_faiss_index(
@@ -115,50 +121,12 @@ def generate_answer(
     max_length: int = 256,
     do_sample: bool = False,
 ) -> str:
-    """Generate answer text from a text2text model using transformers.pipeline.
-
-    device: -1 for CPU, 0+ for GPU index
-    """
-    pipeline_fn = _ensure_transformers()
-
-    # Try common generation tasks in order. Some transformer releases expose
-    # 'text2text-generation' for seq2seq models (T5/flan), but other installs
-    # may only provide 'text-generation'. Try both and return the first result.
-    last_err = None
-    for task in ("text2text-generation", "text-generation"):
-        try:
-            # Prepare generation args
-            # Using max_new_tokens is preferred over max_length for text generation to avoid confusion
-            gen_kwargs = {
-                "max_new_tokens": max_length,
-                "do_sample": do_sample,
-                "truncation": True
-            }
-            if task == "text-generation":
-                # For causal LM pipelines (or fallback), we must ensure we don't return the input prompt
-                gen_kwargs["return_full_text"] = False
-            
-            gen = pipeline_fn(task, model=model_name, device=device)
-            out = gen(prompt, **gen_kwargs)
-            
-            if isinstance(out, list) and len(out) > 0:
-                print(f"DEBUG: Pipeline task '{task}' succeeded.")
-                # Different pipelines return different keys
-                text = out[0].get("generated_text") or out[0].get("text") or out[0].get("summary_text") or str(out[0])
-                return text.strip()
-            # If pipeline returned unexpected structure, stringify it
-            return str(out)
-        except Exception as e:
-            print(f"DEBUG: Pipeline task '{task}' failed with error: {e}")
-            last_err = e
-            # try the next available task
-            continue
-
-    # If we reach here, no generation pipeline worked
-    raise RuntimeError(
-        "No suitable generation pipeline available (tried text2text-generation and text-generation). "
-        f"Last error: {last_err}"
-    )
+    """Run a local sequence-to-sequence model without a hosted API."""
+    tokenizer, model = _local_generator(model_name, device)
+    inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=512)
+    output = model.generate(**inputs.to(model.device), max_new_tokens=max_length,
+                            do_sample=do_sample)
+    return tokenizer.decode(output[0], skip_special_tokens=True).strip()
 
 
 # Small smoke test when executed directly

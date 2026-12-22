@@ -40,13 +40,13 @@ def main():
     print("Index built. Dim=", dim)
 
     print("Retrieving top passages...")
-    results = hf_rag.retrieve(idx, texts, metas, question, k=4)
+    results = hf_rag.retrieve(idx, texts, metas, question, k=4, embed_model_name="sentence-transformers/all-MiniLM-L6-v2")
     for text, meta, score in results:
         print(f"-- Page {meta.get('page', '?')+1} (score={score:.4f}) --")
         print(text[:500])
         print()
 
-    prompt = "Use the retrieved passages to answer the question.\n\n" + "\n\n---\n\n".join([r[0] for r in results]) + f"\n\nQuestion: {question}\nAnswer concisely:"
+    prompt = hf_rag.qa_prompt(question, [r[0] for r in results])
 
     print("Generating answer...")
     answer = hf_rag.generate_answer("google/flan-t5-small", prompt, device=-1)

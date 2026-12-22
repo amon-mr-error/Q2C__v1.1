@@ -56,13 +56,11 @@ def _call_with_retry(fn, *args, **kwargs):
                 raise
 
 from dotenv import load_dotenv
-from mistral_keys import get_mistral_api_key
 
 # ---------------------------------------------------------------------------
 # Environment
 # ---------------------------------------------------------------------------
 load_dotenv()
-API_KEY = get_mistral_api_key()
 
 # ---------------------------------------------------------------------------
 # Dataset
@@ -112,7 +110,7 @@ from graph_rag import RAGGraph
 
 def build_rag(chunks: List[Dict]) -> RAGGraph:
     print("[RAG] Building knowledge graph …")
-    rag = RAGGraph(chunks, api_key=API_KEY, k=6, search_type="mmr")
+    rag = RAGGraph(chunks, k=6, search_type="mmr")
     print("[RAG] Ready.\n")
     return rag
 
@@ -273,7 +271,7 @@ def run_evaluation(system_fn, label: str, dataset: List[Dict]) -> List[Dict]:
         print(f"  [{i:02d}/{len(dataset)}] {item['query'][:70]} …")
         rec = evaluate_one(system_fn, item)
         results.append(rec)
-        if i < len(dataset):      # no need to sleep after the last query
+        if i < len(dataset) and os.getenv("Q2C_BACKEND") == "mistral":
             time.sleep(QUERY_SLEEP_S)
         print(f"         P@{K}={rec['precision_k']:.2f}  R@{K}={rec['recall_k']:.2f}"
               f"  MRR={rec['mrr']:.2f}  F1={rec['f1']:.2f}"

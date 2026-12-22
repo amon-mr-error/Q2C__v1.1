@@ -1,16 +1,7 @@
+"""Local document QA with FAISS and FLAN-T5.
+
+The optional Mistral backend also rewrites queries and streams tokens.
 """
-Q2C Graph RAG — v3 (Speed-Optimised Adaptive Pipeline)
-
-Latency improvements over v2:
-  - REMOVED: 6 LLM calls for per-chunk grading  →  replaced with FAISS cosine-score threshold
-  - ADDED:   streaming generation  →  first token appears in ~1s instead of waiting for full answer
-  - ADDED:   mistral-small for query rewriting (3-4x faster than mistral-large)
-  - ADDED:   mistral-large only for the final generation step
-  - ADDED:   retriever result de-duplication to avoid sending repeated context
-
-Total API round-trips per query:  v2 → 8   |   v3 → 2  (rewrite + generate)
-"""
-
 from __future__ import annotations
 
 import os
@@ -27,7 +18,7 @@ try:
     from langchain_core.messages import BaseMessage
     from langchain_core.output_parsers import StrOutputParser
     from langchain_core.prompts import ChatPromptTemplate
-    from langchain_huggingface import HuggingFaceEmbeddings, HuggingFacePipeline
+    from langchain_huggingface import HuggingFaceEmbeddings
     from langgraph.graph import END, StateGraph
 
 except ImportError:
@@ -82,8 +73,10 @@ class RAGGraph:
         self.embedding_model = self._setup_embeddings()
         self.vectorstore     = self._setup_vectorstore()
         self.retriever       = self._setup_retriever()
-        self.llm_fast        = self._setup_llm(fast=True)   # small — for rewriting
-        self.llm             = self._setup_llm(fast=False)  # large — for generation
+        self.local = not (api_key or os.getenv("Q2C_BACKEND") == "mistral")
+        if not self.local:
+            self.llm_fast = self._setup_llm(fast=True)
+            self.llm = self._setup_llm()
         self.graph           = self._build_graph()
 
     # ------------------------------------------------------------------
@@ -122,7 +115,6 @@ class RAGGraph:
         fast=False → mistral-large (answer generation)
         """
         api_key = self.api_key or get_mistral_api_key()
-
         if api_key:
             try:
                 from langchain_mistralai import ChatMistralAI
@@ -143,22 +135,7 @@ class RAGGraph:
             except ImportError:
                 raise ImportError("pip install langchain-mistralai")
 
-        # ── CPU fallback ──────────────────────────────────────────────
-        if not fast:
-            print("[Q2C] No API key — using local Flan-T5-Base (CPU)…")
-            from transformers import (AutoModelForSeq2SeqLM, AutoTokenizer,
-                                      pipeline)
-            model_id  = "google/flan-t5-base"
-            tokenizer = AutoTokenizer.from_pretrained(model_id)
-            model     = AutoModelForSeq2SeqLM.from_pretrained(model_id)
-            pipe = pipeline(
-                "text2text-generation",
-                model=model, tokenizer=tokenizer,
-                max_length=512, do_sample=False, repetition_penalty=1.1,
-            )
-            return HuggingFacePipeline(pipeline=pipe)
-        # fast model for CPU: same Flan-T5 (lightweight rewriting)
-        return self._setup_llm(fast=False)
+        raise ValueError("Mistral backend selected without an API key")
 
     # ------------------------------------------------------------------
     # Graph Nodes
@@ -168,6 +145,8 @@ class RAGGraph:
         """Node 1 — Rephrase query with the fast (small) model."""
         print("[Q2C] → rewrite_query")
         question = state["original_question"]
+        if self.local:
+            return {"question": question, "rewritten": False}
 
         prompt = ChatPromptTemplate.from_template(
             "Convert this question into a concise, keyword-rich retrieval query.\n"
@@ -190,8 +169,8 @@ class RAGGraph:
 
     @staticmethod
     def _normalize_score(score: float) -> float:
-        """Map cosine similarity from [-1, 1] to [0, 1] so threshold comparisons are valid."""
-        return (float(score) + 1.0) / 2.0
+        """Convert squared L2 distance between unit vectors to cosine similarity, floored at zero."""
+        return max(0.0, min(1.0, 1.0 - float(score) / 2.0))
 
     def retrieve_and_filter(self, state: GraphState) -> dict:
         """
@@ -207,7 +186,7 @@ class RAGGraph:
         fetch_k = self.k * 3  # cast a wider net then MMR-select for diversity
 
         # Get docs WITH their raw similarity scores
-        scored_docs = self.vectorstore.similarity_search_with_relevance_scores(
+        scored_docs = self.vectorstore.similarity_search_with_score(
             question, k=fetch_k
         )
 
@@ -252,6 +231,15 @@ class RAGGraph:
         print("[Q2C] → generate")
         question  = state["original_question"]
         documents = state["documents"]
+
+        if self.local:
+            from hf_rag import generate_answer, qa_prompt
+
+            if not documents:
+                return {"generation": "Not found in the provided documents."}
+            prompt = qa_prompt(question, [doc.page_content for doc in documents])
+            answer = generate_answer(os.getenv("Q2C_LOCAL_MODEL", "google/flan-t5-small"), prompt)
+            return {"generation": answer}
 
         if documents:
             context_parts = []
@@ -333,25 +321,13 @@ class RAGGraph:
             {"type": "done"}
         """
         # ── Phase 1: rewrite ──────────────────────────────────────────
-        rewrite_prompt = ChatPromptTemplate.from_template(
-            "Convert this question into a concise, keyword-rich retrieval query.\n"
-            "Return ONLY the rewritten query, nothing else.\n\n"
-            "Question: {question}\nRetrieval query:"
-        )
-        try:
-            rewritten_q = (rewrite_prompt | self.llm_fast | StrOutputParser()).invoke(
-                {"question": question}
-            ).strip()
-            if not rewritten_q or len(rewritten_q) > 300:
-                rewritten_q = question
-        except Exception:
-            rewritten_q = question
-
-        rewritten = rewritten_q != question
+        rewrite = self.rewrite_query({"original_question": question})
+        rewritten_q = rewrite["question"]
+        rewritten = rewrite["rewritten"]
 
         # ── Phase 2: retrieve + score-filter ─────────────────────────
         fetch_k = self.k * 3
-        scored_docs = self.vectorstore.similarity_search_with_relevance_scores(
+        scored_docs = self.vectorstore.similarity_search_with_score(
             rewritten_q, k=fetch_k
         )
         # Normalise scores to [0, 1] before thresholding
@@ -380,6 +356,12 @@ class RAGGraph:
         # Yield metadata so UI can render source panel immediately
         yield {"type": "meta", "rewritten": rewritten, "question": rewritten_q,
                "documents": documents}
+
+        if self.local:
+            result = self.generate({"original_question": question, "documents": documents})
+            yield {"type": "token", "content": result["generation"]}
+            yield {"type": "done"}
+            return
 
         # ── Phase 3: streaming generation ────────────────────────────
         if documents:

@@ -1,7 +1,7 @@
 """
-Q2C Evaluation Script using RAGAS for Validation and Accuracy
+Local answer/reference similarity evaluation with optional hosted RAGAS
 
-This script runs the Q2C pipeline on a set of evaluation questions and uses
+With Q2C_BACKEND=mistral, this script uses
 the RAGAS (Retrieval Augmented Generation Assessment) framework to score:
 - Faithfulness
 - Answer Relevance
@@ -14,31 +14,14 @@ Dependencies:
 
 import os
 import pandas as pd
-from datasets import Dataset
 from dotenv import load_dotenv
 
 # Load API keys from .env
 load_dotenv()
 
-from ragas import evaluate
-
-import warnings
-with warnings.catch_warnings():
-    warnings.simplefilter('ignore', DeprecationWarning)
-    from ragas.metrics import (
-        faithfulness,
-        answer_relevancy as answer_relevance,
-        context_precision,
-        context_recall,
-    )
-
-from ragas.llms import LangchainLLMWrapper
-from ragas.embeddings import LangchainEmbeddingsWrapper
-
 # Import the RAG components from the project
 from graph_rag import RAGGraph
 from ingest import _chunk_text
-from langchain_mistralai import ChatMistralAI
 from langchain_huggingface import HuggingFaceEmbeddings
 from mistral_keys import get_mistral_api_key
 
@@ -88,11 +71,9 @@ def run_evaluation():
     # Initialize the pipeline with dummy chunks
     chunk_dicts, qa_pairs = create_eval_dataset()
     
-    mistral_key = get_mistral_api_key()
-    if not mistral_key:
-        print("WARNING: No Mistral API key was found. The evaluation requires a valid key.")
-        return
-        
+    use_mistral = os.getenv("Q2C_BACKEND") == "mistral"
+    mistral_key = get_mistral_api_key() if use_mistral else None
+
     rag_pipeline = RAGGraph(
         chunks=chunk_dicts,
         api_key=mistral_key,
@@ -131,6 +112,32 @@ def run_evaluation():
             print(f"Generated Answer: {ans[:75]}...")
         except Exception as e:
             print(f"Error querying pipeline: {e}")
+
+    if not use_mistral:
+        if len(answers) != len(qa_pairs):
+            raise RuntimeError("Some local evaluation queries failed")
+        vectors = rag_pipeline.embedding_model.embed_documents(answers + ground_truths)
+        scores = [sum(a*b for a, b in zip(vectors[i], vectors[i+len(answers)]))
+                  for i in range(len(answers))]
+        print(f"Local mean answer/reference cosine similarity: {sum(scores)/len(scores):.3f}")
+        return
+
+    from langchain_mistralai import ChatMistralAI
+    from datasets import Dataset
+    from ragas import evaluate
+
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', DeprecationWarning)
+        from ragas.metrics import (
+            faithfulness,
+            answer_relevancy as answer_relevance,
+            context_precision,
+            context_recall,
+        )
+
+    from ragas.llms import LangchainLLMWrapper
+    from ragas.embeddings import LangchainEmbeddingsWrapper
 
     print("\n--------------------------------------------------")
     print("3. Preparing RAGAS dataset...")
