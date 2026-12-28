@@ -1,5 +1,5 @@
 """Public Q2C assistant. Documents and indexes live in the visitor's session."""
-import os
+from mistral_keys import fast_model
 from base64 import b64encode
 import streamlit as st
 from ingest import ingest_pdf
@@ -64,8 +64,8 @@ def render():
     st.sidebar.divider()
     st.sidebar.caption("MODEL SETTINGS")
     for label, model in [("Embeddings", "mistral-embed"),
-                         ("Query rewriting", os.getenv("MISTRAL_FAST_MODEL", "mistral-small-latest")),
-                         ("Answers", os.getenv("MISTRAL_MODEL", "mistral-large-latest"))]:
+                         ("Query rewriting", fast_model()),
+                         ("Answers", state.qa_graph.answer_model if "qa_graph" in state else "Auto · Large 4 or Small")]:
         st.sidebar.markdown(f"**{label}**  \n`{model}`")
     st.title("PDF assistant")
     canvas = st.empty()
@@ -114,6 +114,7 @@ def render():
             with st.spinner("Indexing document text with Mistral…"):
                 from graph_rag import RAGGraph
                 state.qa_graph = RAGGraph(state.qa_docs, k=3)
+                st.rerun()
         except Exception:
             st.error("Indexing failed. Check Mistral credentials, service availability and quota.")
             if st.button("Retry indexing"):
@@ -148,7 +149,7 @@ def render():
         except Exception:
             with canvas.container():
                 workflow(2)
-            st.error("Mistral could not complete this request. Check your quota and try again.")
+            st.error("Mistral could not complete this request. Check model access and API limits, then retry.")
             st.text(prompt)
             return
         history.append((prompt, result["generation"], result["documents"]))

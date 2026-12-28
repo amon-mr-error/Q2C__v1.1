@@ -12,7 +12,7 @@ Upload text-based PDFs or choose **Try sample travel policy**. Ask questions and
 
 ## Processing and privacy
 
-Mistral is required. The Streamlit server extracts and splits PDF text. Mistral Embed receives the extracted chunks for indexing and embeds search queries. Mistral Small rewrites questions. FAISS searches the session index on the server. Mistral Large receives the question and retrieved passages with filenames and page numbers to generate a cited answer. Verify citations against the original PDF.
+Mistral is required. The Streamlit server extracts and splits PDF text. Mistral Embed receives the extracted chunks for indexing and embeds search queries. Mistral Small rewrites questions. FAISS searches the session index on the server. The selected Mistral chat model receives the question and retrieved passages with filenames and page numbers to generate a cited answer. Verify citations against the original PDF.
 
 Only use documents you can share with Mistral. Sample questions also use the API. Restrict deployment access to control usage and costs.
 
@@ -31,8 +31,10 @@ Configure environment variables or a private .env file. On Streamlit Cloud use r
 ```env
 MISTRAL_API_KEY=your_key_here
 MISTRAL_FAST_MODEL=mistral-small-latest
-MISTRAL_MODEL=mistral-large-latest
+MISTRAL_MODEL=mistral-large-4-0
 ```
+
+The app checks the API model catalog when indexing. Large 4 is preferred for answers. If unavailable or the lookup fails, it uses Mistral Small. This also applies to the old mistral-large-2411 and mistral-large-latest settings. Set MISTRAL_MODEL=mistral-small-latest to always use Small. Model availability does not guarantee free usage.
 
 The first nonempty key wins, starting with MISTRAL_API_KEY and then MISTRAL_API_KEY_1 through MISTRAL_API_KEY_10. API errors do not rotate keys or switch to a local model.
 

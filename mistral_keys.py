@@ -44,3 +44,33 @@ def get_mistral_api_key() -> Optional[str]:
     """Return the first available Mistral API key."""
     keys = get_mistral_api_keys()
     return keys[0] if keys else None
+
+
+LARGE_MODEL = "mistral-large-4-0"
+SMALL_MODEL = "mistral-small-latest"
+
+
+def fast_model():
+    return os.getenv("MISTRAL_FAST_MODEL") or SMALL_MODEL
+
+
+def answer_model(api_key):
+    """Respect custom deployments and migrate the old Large configuration."""
+    import httpx
+
+    selected = os.getenv("MISTRAL_MODEL") or LARGE_MODEL
+    if selected not in {LARGE_MODEL, "mistral-large-2411", "mistral-large-latest"}:
+        return selected
+    try:
+        response = httpx.get(
+            "https://api.mistral.ai/v1/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=8,
+        )
+        response.raise_for_status()
+        if any(model["id"] == LARGE_MODEL for model in response.json()["data"]):
+            return LARGE_MODEL
+    except httpx.HTTPError:
+        # A temporary catalog failure should not block the document session.
+        pass
+    return SMALL_MODEL

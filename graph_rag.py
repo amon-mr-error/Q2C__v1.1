@@ -1,10 +1,9 @@
 """Mistral document Q&A with in-memory FAISS retrieval."""
 from __future__ import annotations
 
-import os
 from typing import Any, Dict, Generator, Iterator, List, Optional, Sequence
 
-from mistral_keys import get_mistral_api_key
+from mistral_keys import get_mistral_api_key, answer_model, fast_model
 
 try:
     import operator
@@ -78,6 +77,7 @@ class RAGGraph:
             model="mistral-embed", api_key=self.api_key, tokenizer=counter
         )
         self.vectorstore = self._setup_vectorstore()
+        self.answer_model = answer_model(self.api_key)
         self.llm_fast = self._setup_llm(fast=True)
         self.llm = self._setup_llm()
         self.graph = self._build_graph()
@@ -89,8 +89,7 @@ class RAGGraph:
         return FAISS.from_texts(texts=texts, embedding=self.embedding_model, metadatas=metas, normalize_L2=True)
 
     def _setup_llm(self, fast: bool = False):
-        model = (os.getenv("MISTRAL_FAST_MODEL", "mistral-small-latest") if fast
-                 else os.getenv("MISTRAL_MODEL", "mistral-large-latest"))
+        model = fast_model() if fast else self.answer_model
         return ChatMistralAI(api_key=self.api_key, model=model, temperature=0, streaming=True)
 
     def rewrite_query(self, state: GraphState) -> dict:

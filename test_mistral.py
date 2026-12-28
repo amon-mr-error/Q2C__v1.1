@@ -15,7 +15,8 @@ class MistralTests(unittest.TestCase):
 
     @patch.object(MistralAIEmbeddings, "embed_documents", return_value=[[1., 0.]])
     @patch.object(MistralAIEmbeddings, "embed_query", return_value=[1., 0.])
-    def test_graph(self, query, documents):
+    @patch("graph_rag.answer_model", return_value="mistral-small-latest")
+    def test_graph(self, model, query, documents):
         graph = RAGGraph([{"text": "Policy", "meta": {"page": 0}}], api_key="dummy")
         self.assertEqual(graph.embedding_model.model, "mistral-embed")
         graph.llm_fast = FakeListChatModel(responses=["policy"])
@@ -46,3 +47,12 @@ class MistralTests(unittest.TestCase):
         app.sidebar.button[0].click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.button[0].label, "Try sample travel policy")
+
+    @patch.dict("os.environ", MISTRAL_MODEL="mistral-large-2411")
+    @patch("httpx.get")
+    def test_legacy_model(self, get):
+        from mistral_keys import answer_model, LARGE_MODEL, SMALL_MODEL
+
+        for available in (SMALL_MODEL, LARGE_MODEL):
+            get.return_value.json.return_value = {"data": [{"id": available}]}
+            self.assertEqual(answer_model("dummy"), available)

@@ -10,7 +10,6 @@ Dependencies:
     pip install ragas datasets langchain-mistralai pandas
 """
 
-import os
 import pandas as pd
 from dotenv import load_dotenv
 
@@ -145,7 +144,7 @@ def run_evaluation():
     # 1. Setup the Judge LLM replacing OpenAI
     judge_model = ChatMistralAI(
         mistral_api_key=mistral_key,
-        model=os.getenv("MISTRAL_MODEL", "mistral-large-latest"),
+        model=rag_pipeline.answer_model,
         temperature=0
     )
     
