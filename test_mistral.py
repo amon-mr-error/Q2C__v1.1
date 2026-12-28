@@ -56,3 +56,14 @@ class MistralTests(unittest.TestCase):
         for available in (SMALL_MODEL, LARGE_MODEL):
             get.return_value.json.return_value = {"data": [{"id": available}]}
             self.assertEqual(answer_model("dummy"), available)
+
+    def test_billing_error(self):
+        import httpx
+        from assistant_ui import request_error
+
+        response = httpx.Response(402, request=httpx.Request("POST", "https://example.org"))
+        wrapped = RuntimeError("retry failed")
+        wrapped.__cause__ = httpx.HTTPStatusError("private", request=response.request, response=response)
+        for error in (wrapped, ValueError("Error response 402 private")):
+            self.assertIn("402", request_error(error))
+            self.assertNotIn("private", request_error(error))

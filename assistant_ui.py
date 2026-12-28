@@ -59,6 +59,23 @@ def display(question, response, sources):
                     st.text(doc.page_content)
 
 
+def request_error(exc):
+    # Embedding failures are wrapped by Tenacity. Chat errors include the HTTP
+    # status in the exception text. Never show the raw provider response.
+    while exc is not None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        for code, message in {
+            402: "Mistral rejected the request (402). Check the API budget and plan for this key in Mistral Studio.",
+            401: "Mistral rejected the API key (401). Check the server secrets.",
+            403: "Mistral denied access (403). Check model permissions.",
+            429: "Mistral rate limit reached (429). Wait before retrying.",
+        }.items():
+            if status == code or f"Error response {code} " in str(exc):
+                return message
+        exc = exc.__cause__ or exc.__context__
+    return "Request failed. Check the server configuration and Mistral availability."
+
+
 def render():
     state = st.session_state
     st.sidebar.divider()
@@ -115,8 +132,8 @@ def render():
                 from graph_rag import RAGGraph
                 state.qa_graph = RAGGraph(state.qa_docs, k=3)
                 st.rerun()
-        except Exception:
-            st.error("Indexing failed. Check Mistral credentials, service availability and quota.")
+        except Exception as exc:
+            st.error(request_error(exc))
             if st.button("Retry indexing"):
                 st.rerun()
             return
@@ -146,10 +163,10 @@ def render():
         try:
             with st.spinner("Finding clauses and generating an answer with Mistral…"):
                 result = state.qa_graph.run(prompt)
-        except Exception:
+        except Exception as exc:
             with canvas.container():
                 workflow(2)
-            st.error("Mistral could not complete this request. Check model access and API limits, then retry.")
+            st.error(request_error(exc))
             st.text(prompt)
             return
         history.append((prompt, result["generation"], result["documents"]))

@@ -74,7 +74,8 @@ class RAGGraph:
         counter = Tokenizer(models.BPE({c: i for i, c in enumerate(alphabet)}, []))
         counter.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
         self.embedding_model = MistralAIEmbeddings(
-            model="mistral-embed", api_key=self.api_key, tokenizer=counter
+            model="mistral-embed", api_key=self.api_key, tokenizer=counter,
+            max_retries=1, timeout=30,
         )
         self.vectorstore = self._setup_vectorstore()
         self.answer_model = answer_model(self.api_key)
