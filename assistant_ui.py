@@ -1,5 +1,5 @@
 """Public Q2C assistant. Documents and indexes live in the visitor's session."""
-from mistral_keys import fast_model
+from gemini_config import CHAT_MODEL, EMBED_MODEL
 from base64 import b64encode
 import streamlit as st
 from ingest import ingest_pdf
@@ -60,29 +60,28 @@ def display(question, response, sources):
 
 
 def request_error(exc):
-    # Embedding failures are wrapped by Tenacity. Chat errors include the HTTP
-    # status in the exception text. Never show the raw provider response.
+    # Avoid displaying provider payloads, keys or document contents.
     while exc is not None:
-        status = getattr(getattr(exc, "response", None), "status_code", None)
+        status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
         for code, message in {
-            402: "Mistral rejected the request (402). Check the API budget and plan for this key in Mistral Studio.",
-            401: "Mistral rejected the API key (401). Check the server secrets.",
-            403: "Mistral denied access (403). Check model permissions.",
-            429: "Mistral rate limit reached (429). Wait before retrying.",
+            400: "Gemini rejected the request. Check the API key and input size.",
+            404: "Gemini model unavailable. Check project access.",
+            401: "Gemini rejected the API key (401). Check the server secrets.",
+            403: "Gemini denied access (403). Check model permissions.",
+            429: "Gemini rate limit reached (429). Wait before retrying.",
         }.items():
-            if status == code or f"Error response {code} " in str(exc):
+            if status == code:
                 return message
         exc = exc.__cause__ or exc.__context__
-    return "Request failed. Check the server configuration and Mistral availability."
+    return "Request failed. Check the server configuration and Gemini availability."
 
 
-def render():
+def render(api_key):
     state = st.session_state
     st.sidebar.divider()
     st.sidebar.caption("MODEL SETTINGS")
-    for label, model in [("Embeddings", "mistral-embed"),
-                         ("Query rewriting", fast_model()),
-                         ("Answers", state.qa_graph.answer_model if "qa_graph" in state else "Auto · Large 4 or Small")]:
+    for label, model in [("Embeddings", EMBED_MODEL), ("Query rewriting", CHAT_MODEL),
+                         ("Answers", CHAT_MODEL)]:
         st.sidebar.markdown(f"**{label}**  \n`{model}`")
     st.title("PDF assistant")
     canvas = st.empty()
@@ -90,11 +89,11 @@ def render():
         with canvas.container():
             workflow(0)
         st.subheader("Add documents")
-        st.caption("Mistral receives extracted text, questions and source passages. Only upload PDFs you can share.")
+        st.caption("Gemini receives extracted text, questions and source passages. Google may use free-tier content to improve products. Avoid confidential PDFs.")
         files = st.file_uploader("Upload text-based PDFs", type="pdf", accept_multiple_files=True,
                                  key="uploads", label_visibility="collapsed")
         if files:
-            if st.button("Index with Mistral", type="primary", icon=":material/play_arrow:"):
+            if st.button("Index with Gemini", type="primary", icon=":material/play_arrow:"):
                 chunks = []
                 try:
                     for file in files:
@@ -128,9 +127,9 @@ def render():
         with canvas.container():
             workflow(1)
         try:
-            with st.spinner("Indexing document text with Mistral…"):
+            with st.spinner("Indexing document text with Gemini…"):
                 from graph_rag import RAGGraph
-                state.qa_graph = RAGGraph(state.qa_docs, k=3)
+                state.qa_graph = RAGGraph(state.qa_docs, api_key=api_key, k=3)
                 st.rerun()
         except Exception as exc:
             st.error(request_error(exc))
@@ -161,7 +160,7 @@ def render():
         with canvas.container():
             workflow(3)
         try:
-            with st.spinner("Finding clauses and generating an answer with Mistral…"):
+            with st.spinner("Finding clauses and generating an answer with Gemini…"):
                 result = state.qa_graph.run(prompt)
         except Exception as exc:
             with canvas.container():

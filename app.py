@@ -25,17 +25,24 @@ st.set_page_config(
 
 
 from pathlib import Path
-from assistant_ui import render, open_documents
-from mistral_keys import get_mistral_api_key
+from assistant_ui import render, open_documents, reset
+from gemini_config import get_api_key
 
 st.html("<style>" + Path(__file__).with_name("ux.css").read_text() + "</style>")
 st.sidebar.markdown('<div class="brand"><b>Q</b> Query2Clause</div>', unsafe_allow_html=True)
 page = st.sidebar.radio("Workspace", ["PDF assistant", "Document tools"], key="workspace")
-if not get_mistral_api_key():
-    st.error("Mistral key missing. Set MISTRAL_API_KEY in the server environment and restart.")
-    st.stop()
+api_key = get_api_key()
+if not api_key:
+    st.sidebar.markdown("[Get a Gemini API key](https://aistudio.google.com/apikey)")
+    api_key = st.sidebar.text_input("Gemini API key", type="password", key="session_key",
+                                    help="Used by this server for this session only. Choose a Free Tier project.",
+                                    on_change=reset).strip()
 if page == "PDF assistant":
-    render()
+    if not api_key:
+        st.title("PDF assistant")
+        st.info("Open the sidebar and enter a Gemini API key to start. Use a free-tier project without billing.")
+        st.stop()
+    render(api_key)
     st.stop()
 
 
@@ -370,6 +377,6 @@ if 'processed' in st.session_state and st.session_state['processed']:
             st.json(chunks[0] if chunks else {}, expanded=False)
 
 
-    st.caption("Opening chat sends extracted text to Mistral for embedding. Questions and source passages also go to Mistral.")
-    st.button("Open in PDF assistant", type="primary", disabled=not chunks,
+    st.caption("Google may use free-tier content to improve products. Opening chat sends extracted text to Gemini for embedding. Questions and source passages also go to Gemini.")
+    st.button("Open in PDF assistant", type="primary", disabled=not chunks or not api_key,
               on_click=open_documents, args=(chunks, False))

@@ -27,8 +27,7 @@ import string
 from collections import Counter
 from typing import Any, Dict, List, Tuple
 
-# Seconds to sleep between RAG queries to avoid Mistral rate limits
-# 1 s is enough — query rewriting now uses mistral-small and grading is score-based (no LLM)
+# Seconds to sleep between RAG queries to avoid Gemini rate limits
 QUERY_SLEEP_S: float = 1.0
 
 # Retry config for 429 / service errors

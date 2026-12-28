@@ -1,4 +1,4 @@
-"""Ask Mistral a question about a PDF."""
+"""Ask Gemini a question about a PDF."""
 import sys
 from pathlib import Path
 

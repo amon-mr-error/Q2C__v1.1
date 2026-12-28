@@ -1,9 +1,9 @@
-"""Mistral document Q&A with in-memory FAISS retrieval."""
+"""Gemini document Q&A with in-memory FAISS retrieval."""
 from __future__ import annotations
 
 from typing import Any, Dict, Generator, Iterator, List, Optional, Sequence
 
-from mistral_keys import get_mistral_api_key, answer_model, fast_model
+from gemini_config import get_api_key, BASE_URL, CHAT_MODEL, EMBED_MODEL
 
 try:
     import operator
@@ -14,8 +14,7 @@ try:
     from langchain_core.messages import BaseMessage
     from langchain_core.output_parsers import StrOutputParser
     from langchain_core.prompts import ChatPromptTemplate
-    from langchain_mistralai import ChatMistralAI, MistralAIEmbeddings
-    from tokenizers import Tokenizer, models, pre_tokenizers
+    from langchain_openai import ChatOpenAI, OpenAIEmbeddings
     from langgraph.graph import END, StateGraph
 
 except ImportError:
@@ -45,7 +44,6 @@ class RAGGraph:
 
     v3 key changes:
       - grade_documents replaced with score-threshold filter (zero extra LLM calls)
-      - query rewriting uses mistral-small (fast) while generation uses mistral-large (accurate)
       - stream_run() yields tokens progressively for real-time Streamlit display
     """
 
@@ -62,25 +60,21 @@ class RAGGraph:
         relevance_threshold: float = 0.30,
     ):
         self.chunks = chunks
-        self.api_key = api_key or get_mistral_api_key()
+        self.api_key = api_key or get_api_key()
         if not self.api_key:
-            raise ValueError("Configure MISTRAL_API_KEY before indexing documents.")
+            raise ValueError("Configure GEMINI_API_KEY before indexing documents.")
         self.k = k
         self.search_type = search_type
         self.RELEVANCE_THRESHOLD = relevance_threshold
 
-        # Count bytes conservatively for batching without downloading a tokenizer.
-        alphabet = pre_tokenizers.ByteLevel.alphabet()
-        counter = Tokenizer(models.BPE({c: i for i, c in enumerate(alphabet)}, []))
-        counter.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
-        self.embedding_model = MistralAIEmbeddings(
-            model="mistral-embed", api_key=self.api_key, tokenizer=counter,
-            max_retries=1, timeout=30,
+        client = dict(api_key=self.api_key, base_url=BASE_URL, timeout=45, max_retries=0)
+        self.embedding_model = OpenAIEmbeddings(
+            **client, model=EMBED_MODEL, check_embedding_ctx_length=False,
+            chunk_size=16, model_kwargs={"encoding_format": "float"},
         )
         self.vectorstore = self._setup_vectorstore()
-        self.answer_model = answer_model(self.api_key)
-        self.llm_fast = self._setup_llm(fast=True)
-        self.llm = self._setup_llm()
+        self.llm = ChatOpenAI(**client, model=CHAT_MODEL, temperature=0)
+        self.llm_fast = self.llm
         self.graph = self._build_graph()
 
     def _setup_vectorstore(self) -> FAISS:
@@ -89,12 +83,8 @@ class RAGGraph:
         metas = [c["meta"]  for c in self.chunks]
         return FAISS.from_texts(texts=texts, embedding=self.embedding_model, metadatas=metas, normalize_L2=True)
 
-    def _setup_llm(self, fast: bool = False):
-        model = fast_model() if fast else self.answer_model
-        return ChatMistralAI(api_key=self.api_key, model=model, temperature=0, streaming=True)
-
     def rewrite_query(self, state: GraphState) -> dict:
-        """Node 1 — Rephrase query with the fast (small) model."""
+        """Node 1 — Rephrase query with the Flash-Lite model."""
         print("[Q2C] → rewrite_query")
         question = state["original_question"]
         prompt = ChatPromptTemplate.from_template(
@@ -128,8 +118,9 @@ class RAGGraph:
         fetch_k = self.k * 3  # cast a wider net then MMR-select for diversity
 
         # Get docs WITH their raw similarity scores
-        scored_docs = self.vectorstore.similarity_search_with_score(
-            question, k=fetch_k
+        query_embedding = self.embedding_model.embed_query(question)
+        scored_docs = self.vectorstore.similarity_search_with_score_by_vector(
+            query_embedding, k=fetch_k
         )
 
         # Normalise scores to [0, 1] and filter by threshold
@@ -148,7 +139,6 @@ class RAGGraph:
 
         # MMR diversity re-ranking: pick up to self.k diverse docs from filtered set
         if self.search_type == "mmr" and len(filtered) > self.k:
-            query_embedding = self.embedding_model.embed_query(question)
             filtered = self.vectorstore.max_marginal_relevance_search_by_vector(
                 query_embedding,
                 k=self.k,

@@ -1,5 +1,5 @@
 """
-Mistral evaluation uses
+Gemini evaluation uses
 the RAGAS (Retrieval Augmented Generation Assessment) framework to score:
 - Faithfulness
 - Answer Relevance
@@ -7,7 +7,7 @@ the RAGAS (Retrieval Augmented Generation Assessment) framework to score:
 - Context Recall
 
 Dependencies:
-    pip install ragas datasets langchain-mistralai pandas
+    pip install ragas datasets langchain-openai pandas
 """
 
 import pandas as pd
@@ -19,7 +19,7 @@ load_dotenv()
 # Import the RAG components from the project
 from graph_rag import RAGGraph
 from ingest import _chunk_text
-from mistral_keys import get_mistral_api_key
+from gemini_config import get_api_key
 
 def create_eval_dataset():
     """ Creates a dummy evaluation dataset for demonstration.
@@ -30,10 +30,10 @@ def create_eval_dataset():
     sample_text = (
         "The Query2Clause (Q2C) framework is a graph-augmented retrieval system "
         "designed for high-fidelity analysis of unstructured PDF documents. "
-        "It uses Mistral-Small for query rewriting to decrease token latency by 42%. "
+        "It uses Gemini Flash-Lite for query rewriting. "
         "It employs Deterministic Latent Filtering (DLF) with a FAISS threshold of 0.30 "
         "to eliminate the LLM-as-a-judge overhead. "
-        "For semantic vector mapping, it uses the mistral-embed model, "
+        "For semantic vector mapping, it uses the gemini-embedding-2 model, "
         "projecting embeddings into an normalized FAISS inner-product space."
     )
     
@@ -45,7 +45,7 @@ def create_eval_dataset():
     qa_pairs = [
         {
             "question": "What model does Q2C use for query rewriting?",
-            "ground_truth": "Q2C uses Mistral-Small for query rewriting.",
+            "ground_truth": "Q2C uses Gemini Flash-Lite for query rewriting.",
         },
         {
             "question": "What is the FAISS threshold used for Deterministic Latent Filtering?",
@@ -53,7 +53,7 @@ def create_eval_dataset():
         },
         {
             "question": "Which embedding model is used for semantic vector mapping?",
-            "ground_truth": "The system uses the mistral-embed embedding model.",
+            "ground_truth": "The system uses the gemini-embedding-2 embedding model.",
         }
     ]
     
@@ -67,11 +67,11 @@ def run_evaluation():
     # Initialize the pipeline with dummy chunks
     chunk_dicts, qa_pairs = create_eval_dataset()
     
-    mistral_key = get_mistral_api_key()
+    gemini_key = get_api_key()
 
     rag_pipeline = RAGGraph(
         chunks=chunk_dicts,
-        api_key=mistral_key,
+        api_key=gemini_key,
         k=2,
         search_type="mmr"
     )
@@ -108,7 +108,6 @@ def run_evaluation():
         except Exception as e:
             print(f"Error querying pipeline: {e}")
 
-    from langchain_mistralai import ChatMistralAI
     from datasets import Dataset
     from ragas import evaluate
 
@@ -138,16 +137,12 @@ def run_evaluation():
     dataset = Dataset.from_dict(data)
     
     print("\n--------------------------------------------------")
-    print("4. Configuring RAGAS to use Mistral (Judge) and Mistral Embed...")
+    print("4. Configuring RAGAS to use Gemini (Judge) and Gemini Embed...")
     print("--------------------------------------------------")
     
     # 1. Setup the Judge LLM replacing OpenAI
-    judge_model = ChatMistralAI(
-        mistral_api_key=mistral_key,
-        model=rag_pipeline.answer_model,
-        temperature=0
-    )
-    
+    judge_model = rag_pipeline.llm
+
     # 2. Setup the Judge Embeddings replacing OpenAI
     judge_embeddings = rag_pipeline.embedding_model
 
@@ -159,7 +154,7 @@ def run_evaluation():
     print("--------------------------------------------------")
     
     try:
-        # Run evaluation injecting our specific Mistral LLM and HF Embeddings
+        # Run evaluation injecting our specific Gemini LLM and Gemini embeddings
         result = evaluate(
             dataset=dataset,
             metrics=[

@@ -12,9 +12,9 @@ Upload text-based PDFs or choose **Try sample travel policy**. Ask questions and
 
 ## Processing and privacy
 
-Mistral is required. The Streamlit server extracts and splits PDF text. Mistral Embed receives the extracted chunks for indexing and embeds search queries. Mistral Small rewrites questions. FAISS searches the session index on the server. The selected Mistral chat model receives the question and retrieved passages with filenames and page numbers to generate a cited answer. Verify citations against the original PDF.
+Gemini is required. The Streamlit server extracts and splits PDF text. Gemini Embed receives the extracted chunks for indexing and embeds search queries. Gemini Flash-Lite rewrites questions. FAISS searches the session index on the server. The selected Gemini chat model receives the question and retrieved passages with filenames and page numbers to generate a cited answer. Verify citations against the original PDF.
 
-Only use documents you can share with Mistral. Sample questions also use the API. Restrict deployment access to control usage and costs.
+Only use documents you can share with Gemini. Sample questions also use the API. Restrict deployment access to control usage and costs.
 
 ## Setup
 
@@ -29,21 +29,17 @@ pip install -r requirements.txt
 Configure environment variables or a private .env file. On Streamlit Cloud use root-level secrets.
 
 ```env
-MISTRAL_API_KEY=your_key_here
-MISTRAL_FAST_MODEL=mistral-small-latest
-MISTRAL_MODEL=mistral-large-4-0
+GEMINI_API_KEY=your_key_here
 ```
 
-The app checks the API model catalog when indexing. Large 4 is preferred for answers. If unavailable or the lookup fails, it uses Mistral Small. This also applies to the old mistral-large-2411 and mistral-large-latest settings. Set MISTRAL_MODEL=mistral-small-latest to always use Small. Model availability does not guarantee free usage.
-
-The first nonempty key wins, starting with MISTRAL_API_KEY and then MISTRAL_API_KEY_1 through MISTRAL_API_KEY_10. API errors do not rotate keys or switch to a local model.
+Create a key in [Google AI Studio](https://aistudio.google.com/apikey) for a Free Tier project without billing. Quotas apply. The sidebar accepts a session key when the server has no key. Only enter a key on a server you trust. Google may use free-tier content to improve products. Avoid confidential documents. Both models use Google's API through its OpenAI-compatible endpoint.
 
 ```bash
 streamlit run app.py
 python run_rag.py document.pdf "What is the cancellation policy?"
 ```
 
-Run offline tests with `python -m unittest test_mistral`. The PDF benchmark (`python test.py`) and RAGAS evaluation (`python evaluate.py`, requires `ragas` and `datasets`) use the API.
+Run offline tests with `python -m unittest test_gemini`. The PDF benchmark (`python test.py`) and RAGAS evaluation (`python evaluate.py`, requires `ragas` and `datasets`) use the API.
 
 ## Project Structure
 
