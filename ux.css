@@ -1,67 +1,37 @@
-/* Google Fonts Import */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
-
-/* Global Font Settings */
-html, body, [class*="css"] {
-    font-family: 'Inter', sans-serif;
-}
-
-/* Sidebar Styling */
-[data-testid="stSidebar"] {
-    background-color: #f8fafc;
-    border-right: 1px solid #e2e8f0;
-}
-
-/* Main Container */
-.main {
-    background-color: #ffffff;
-}
-
-/* Buttons */
-.stButton>button {
-    border-radius: 8px;
-    font-weight: 600;
-    transition: all 0.2s;
-}
-.stButton>button:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-}
-
-/* Chat Messages */
-.stChatMessage {
-    background-color: #f8fafc;
-    border-radius: 12px;
-    border: 1px solid #edf2f7;
-    padding: 1rem;
-    margin-bottom: 1rem;
-}
-[data-testid="chatAvatarIcon-user"] {
-    background-color: #3b82f6;
-}
-[data-testid="chatAvatarIcon-assistant"] {
-    background-color: #10b981;
-}
-
-/* Cards and Metrics */
-div[data-testid="stMetricValue"] {
-    font-size: 1.5rem !important;
-    color: #1e293b;
-}
-
-/* Headers */
-h1, h2, h3 {
-    color: #0f172a;
-    font-weight: 700;
-}
-
-/* Custom Source Box */
-.source-box {
-    background-color: #f1f5f9;
-    border-left: 4px solid #3b82f6;
-    padding: 0.75rem;
-    margin-top: 0.5rem;
-    border-radius: 0 4px 4px 0;
-    font-size: 0.9rem;
-    color: #334155;
+[data-testid=stMainBlockContainer].stMainBlockContainer {max-width:1080px; padding:4.5rem 5% 6rem}
+[data-testid=stSidebar] {border-right:1px solid #38393e; background:#1b1c20}
+.brand {font-size:21px;font-weight:650;letter-spacing:-.6px;margin-bottom:24px}
+.brand b {display:inline-grid;place-items:center;background:#ff745c;color:#211614;width:34px;height:34px;border-radius:9px;margin-right:8px}
+.stRadio [role=radiogroup] {gap:5px}
+.stRadio label[data-baseweb=radio] {padding:10px 14px;border-radius:7px;width:100%;margin:0}
+.stRadio label[data-baseweb=radio]:has(:checked) {background:#392927;color:#ff9886}
+.stRadio label[data-baseweb=radio]:hover {background:#303136}
+.stRadio label:focus-within {outline:2px solid #ff9886}
+.stRadio label[data-baseweb=radio]>div:first-child {position:absolute;opacity:0}
+.stSidebar code {color:#b9bdc9;background:none;padding:0;font-size:12px}
+h1 {font-size:30px!important;letter-spacing:-.8px}
+h3 {font-size:20px!important}
+.canvas {border:1px solid #3a3b42;border-radius:12px;background:radial-gradient(#35363d .9px,transparent 1px) center/17px 17px,#101114;margin:4px 0 12px}
+.bar {display:flex;justify-content:space-between;align-items:center;padding:14px 18px;background:#1c1d21;border-radius:12px 12px 0 0;border-bottom:1px solid #34353b;font-size:14px;font-weight:600}
+.bar span {color:#c5c6cf;font-size:12px;font-weight:400}
+.flow {display:flex;padding:50px 4%;text-align:center;font-size:14px;font-weight:550}
+.step {flex:1;position:relative;--size:76px}
+.node {width:var(--size);height:var(--size);margin:0 auto 13px;display:grid;place-items:center;background:#222329;border:2px solid #50515b;border-radius:16px;position:relative;z-index:1;box-shadow:0 5px 10px #0005}
+.step:not(:last-child):after {content:"";position:absolute;top:calc(var(--size)/2);left:50%;width:100%;height:2px;background:#565963}
+.node:before,.node:after {content:"";position:absolute;background:#8b8d99;width:10px;height:10px;border-radius:50%;left:-6px}
+.node:after {left:auto;right:-6px}
+.step:first-child .node:before,.step:last-child .node:after {display:none}
+.current .node {border-color:#ff8068;background:#372420}
+.done .node {border-color:#54ce99}
+.flow .done:after {background:#54ce99}
+.node img {width:45%}
+[data-testid=stFileUploaderDropzone] {min-height:116px;border:1px dashed #60626e;background:#1c1d21}
+button[kind=primary] {color:#241410;font-weight:650}
+::selection {background:#914839;color:white}
+@media(max-width:600px){
+[data-testid=stMainBlockContainer].stMainBlockContainer {padding:4rem 16px 5rem}
+.flow {padding:32px 0;font-size:12px}
+.step {--size:48px}
+.node {border-radius:11px}
+.bar {padding:12px;font-size:13px}
 }

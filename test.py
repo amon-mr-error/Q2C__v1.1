@@ -271,7 +271,7 @@ def run_evaluation(system_fn, label: str, dataset: List[Dict]) -> List[Dict]:
         print(f"  [{i:02d}/{len(dataset)}] {item['query'][:70]} …")
         rec = evaluate_one(system_fn, item)
         results.append(rec)
-        if i < len(dataset) and os.getenv("Q2C_BACKEND") == "mistral":
+        if i < len(dataset):
             time.sleep(QUERY_SLEEP_S)
         print(f"         P@{K}={rec['precision_k']:.2f}  R@{K}={rec['recall_k']:.2f}"
               f"  MRR={rec['mrr']:.2f}  F1={rec['f1']:.2f}"

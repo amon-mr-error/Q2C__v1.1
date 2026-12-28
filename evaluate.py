@@ -1,7 +1,5 @@
 """
-Local answer/reference similarity evaluation with optional hosted RAGAS
-
-With Q2C_BACKEND=mistral, this script uses
+Mistral evaluation uses
 the RAGAS (Retrieval Augmented Generation Assessment) framework to score:
 - Faithfulness
 - Answer Relevance
@@ -9,7 +7,7 @@ the RAGAS (Retrieval Augmented Generation Assessment) framework to score:
 - Context Recall
 
 Dependencies:
-    pip install ragas datasets langchain-mistralai langchain-huggingface pandas
+    pip install ragas datasets langchain-mistralai pandas
 """
 
 import os
@@ -22,7 +20,6 @@ load_dotenv()
 # Import the RAG components from the project
 from graph_rag import RAGGraph
 from ingest import _chunk_text
-from langchain_huggingface import HuggingFaceEmbeddings
 from mistral_keys import get_mistral_api_key
 
 def create_eval_dataset():
@@ -37,8 +34,8 @@ def create_eval_dataset():
         "It uses Mistral-Small for query rewriting to decrease token latency by 42%. "
         "It employs Deterministic Latent Filtering (DLF) with a FAISS threshold of 0.30 "
         "to eliminate the LLM-as-a-judge overhead. "
-        "For semantic vector mapping, it uses the sentence-transformers/all-MiniLM-L6-v2 model, "
-        "projecting embeddings into an S^383 FAISS inner-product space."
+        "For semantic vector mapping, it uses the mistral-embed model, "
+        "projecting embeddings into an normalized FAISS inner-product space."
     )
     
     # Create chunks for the RAG Graph
@@ -57,7 +54,7 @@ def create_eval_dataset():
         },
         {
             "question": "Which embedding model is used for semantic vector mapping?",
-            "ground_truth": "The system uses the sentence-transformers/all-MiniLM-L6-v2 embedding model.",
+            "ground_truth": "The system uses the mistral-embed embedding model.",
         }
     ]
     
@@ -71,8 +68,7 @@ def run_evaluation():
     # Initialize the pipeline with dummy chunks
     chunk_dicts, qa_pairs = create_eval_dataset()
     
-    use_mistral = os.getenv("Q2C_BACKEND") == "mistral"
-    mistral_key = get_mistral_api_key() if use_mistral else None
+    mistral_key = get_mistral_api_key()
 
     rag_pipeline = RAGGraph(
         chunks=chunk_dicts,
@@ -113,15 +109,6 @@ def run_evaluation():
         except Exception as e:
             print(f"Error querying pipeline: {e}")
 
-    if not use_mistral:
-        if len(answers) != len(qa_pairs):
-            raise RuntimeError("Some local evaluation queries failed")
-        vectors = rag_pipeline.embedding_model.embed_documents(answers + ground_truths)
-        scores = [sum(a*b for a, b in zip(vectors[i], vectors[i+len(answers)]))
-                  for i in range(len(answers))]
-        print(f"Local mean answer/reference cosine similarity: {sum(scores)/len(scores):.3f}")
-        return
-
     from langchain_mistralai import ChatMistralAI
     from datasets import Dataset
     from ragas import evaluate
@@ -152,7 +139,7 @@ def run_evaluation():
     dataset = Dataset.from_dict(data)
     
     print("\n--------------------------------------------------")
-    print("4. Configuring RAGAS to use Mistral (Judge) and MiniLM (Embedder)...")
+    print("4. Configuring RAGAS to use Mistral (Judge) and Mistral Embed...")
     print("--------------------------------------------------")
     
     # 1. Setup the Judge LLM replacing OpenAI
@@ -163,11 +150,7 @@ def run_evaluation():
     )
     
     # 2. Setup the Judge Embeddings replacing OpenAI
-    judge_embeddings = HuggingFaceEmbeddings(
-        model_name="sentence-transformers/all-MiniLM-L6-v2",
-        model_kwargs={"device": "cpu"},
-        encode_kwargs={"normalize_embeddings": True},
-    )
+    judge_embeddings = rag_pipeline.embedding_model
 
     ragas_llm = LangchainLLMWrapper(judge_model)
     ragas_embeddings = LangchainEmbeddingsWrapper(judge_embeddings)

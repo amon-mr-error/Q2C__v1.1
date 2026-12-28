@@ -1,5 +1,6 @@
 """Public Q2C assistant. Documents and indexes live in the visitor's session."""
-import re
+import os
+from base64 import b64encode
 import streamlit as st
 from ingest import ingest_pdf
 
@@ -10,112 +11,145 @@ SAMPLE = [
 QUESTIONS = ["When must employees submit expense claims?", "What is the hotel limit?", "When should I request travel approval?"]
 
 
-def quotes(chunks, question):
-    from sklearn.feature_extraction.text import TfidfVectorizer
-
-    rows = [(sentence, c["meta"]) for c in chunks
-            for sentence in re.split(r"(?<=[.!?])\s+", c["text"]) if sentence.strip()]
-    if not rows:
-        return []
-    matrix = TfidfVectorizer(stop_words="english", ngram_range=(1, 2), sublinear_tf=True)
-    try:
-        corpus = matrix.fit_transform([s for s, _ in rows])
-    except ValueError:
-        return []
-    scores = (corpus @ matrix.transform([question]).T).toarray().ravel()
-    return [rows[i] for i in scores.argsort()[::-1][:3] if scores[i] > 0]
-
-
-def answer(question, use_ai):
+def open_documents(chunks, sample):
     state = st.session_state
-    if use_ai:
-        try:
-            with st.spinner("Running MiniLM and FLAN-T5 on the server. First use may take a minute…"):
-                if "qa_graph" not in state:
-                    from graph_rag import RAGGraph
-                    state.qa_graph = RAGGraph(state.qa_docs, k=3)
-                result = state.qa_graph.run(question)
-                sources = [(d.page_content, d.metadata) for d in result["documents"]]
-                if result["generation"] and sources:
-                    return "FLAN-T5", result["generation"], sources
-        except Exception:
-            st.warning("The model could not load or answer. Showing matching text instead.")
-    hits = quotes(state.qa_docs, question)
-    return "Closest passage", hits[0][0] if hits else "No matching text found. Try terms from the document.", hits
+    state.qa_docs = chunks
+    state.qa_sample = sample
+    state.qa_history = []
+    state.pop("qa_graph", None)
+    state.workspace = "PDF assistant"
 
 
-def display(question, mode, response, sources):
+def reset():
+    for key in ("qa_docs", "qa_sample", "qa_graph", "qa_history", "uploads"):
+        st.session_state.pop(key, None)
+
+
+def workflow(stage):
+    nodes = [
+        ("PDF input", "M6 2h8l5 5v15H5V2z M14 2v6h5 M9 12h6 M9 16h4"),
+        ("Embed text", "M12 2 2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5"),
+        ("Find clauses", "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6"),
+        ("Answer", "M3 4h18v13H9l-6 5z M8 9h8 M8 13h5"),
+    ]
+    parts = []
+    for i, (name, path) in enumerate(nodes):
+        status = "done" if i < stage else "current" if i == stage else ""
+        color = ["#ff8973", "#bf9bff", "#76c2ff", "#62dbb0"][i]
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+               f'stroke="{color}" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">'
+               f'<path d="{path}"/></svg>')
+        icon = b64encode(svg.encode()).decode()
+        parts.append(f'<div class="step {status}"><div class="node">'
+                     f'<img alt="" width="32" src="data:image/svg+xml;base64,{icon}"></div>{name}</div>')
+    label = ["Waiting for PDFs", "Index pending", "Ready for questions", "Generating", "Answer ready"][stage]
+    st.html(f'<div class="canvas"><div class="bar">Document workflow <span>{label}</span></div>'
+            f'<div class="flow">{"".join(parts)}</div></div>')
+
+
+def display(question, response, sources):
     with st.chat_message("user"):
         st.text(question)
-    with st.chat_message("assistant"):
-        st.caption(mode)
+    with st.chat_message("assistant", avatar=":material/account_tree:"):
         st.text(response)
         if sources:
-            meta = sources[0][1]
-            st.caption(f"{meta['filename']}  ·  Page {meta['page'] + 1}")
-            with st.expander("View source passages"):
-                for text, meta in sources:
-                    st.caption(f"{meta['filename']}  ·  Page {meta['page'] + 1}")
-                    st.text(text)
+            with st.expander(f"Source passages · {len(sources)}"):
+                for doc in sources:
+                    st.text(f"{doc.metadata['filename']}  ·  Page {doc.metadata['page'] + 1}")
+                    st.text(doc.page_content)
 
 
 def render():
     state = st.session_state
-    st.title("Query2Clause")
-    st.write("Ask questions about a PDF and check the answer against the original page.")
-    use_ai = st.sidebar.toggle("Generate answers with AI", value=False)
-    st.sidebar.caption("MiniLM retrieves passages and FLAN-T5 Small writes a short answer. Leave off for instant text matches.")
+    st.sidebar.divider()
+    st.sidebar.caption("MODEL SETTINGS")
+    for label, model in [("Embeddings", "mistral-embed"),
+                         ("Query rewriting", os.getenv("MISTRAL_FAST_MODEL", "mistral-small-latest")),
+                         ("Answers", os.getenv("MISTRAL_MODEL", "mistral-large-latest"))]:
+        st.sidebar.markdown(f"**{label}**  \n`{model}`")
+    st.title("PDF assistant")
+    canvas = st.empty()
     if "qa_docs" not in state:
-        if st.button("Try the sample travel policy", type="primary"):
-            state.qa_docs = [dict(text=text, meta=dict(filename="Sample travel policy", page=i))
-                             for i, text in enumerate(SAMPLE)]
-            state.qa_sample = True
-            st.rerun()
-        st.divider()
-        files = st.file_uploader("Or upload your PDFs", type="pdf", accept_multiple_files=True)
-        st.caption("Use text-based PDFs without confidential information. Files are processed on the app server.")
-        if files and st.button("Open documents", type="primary"):
-            try:
+        with canvas.container():
+            workflow(0)
+        st.subheader("Add documents")
+        st.caption("Mistral receives extracted text, questions and source passages. Only upload PDFs you can share.")
+        files = st.file_uploader("Upload text-based PDFs", type="pdf", accept_multiple_files=True,
+                                 key="uploads", label_visibility="collapsed")
+        if files:
+            if st.button("Index with Mistral", type="primary", icon=":material/play_arrow:"):
                 chunks = []
-                for file in files:
-                    for chunk in ingest_pdf(file.getvalue()):
-                        chunk["meta"]["filename"] = file.name
-                        chunks.append(chunk)
-            except Exception:
-                st.error("Could not read a PDF. Try an unlocked, text-based document.")
-                return
-            if not chunks:
-                st.warning("No text found. Scanned pages need OCR first.")
-                return
-            state.qa_docs = chunks
-            state.qa_sample = False
-            st.rerun()
+                try:
+                    for file in files:
+                        pages = ingest_pdf(file.getvalue())
+                        if not pages:
+                            st.warning("A PDF has no readable text. Run OCR first.")
+                            return
+                        for chunk in pages:
+                            chunk["meta"]["filename"] = file.name
+                        chunks.extend(pages)
+                except Exception:
+                    st.error("Could not read a PDF. Open encrypted files in Document tools.")
+                    return
+                state.qa_docs = chunks
+                state.qa_sample = False
+                state.qa_history = []
+                st.rerun()
+        else:
+            sample = [dict(text=t, meta=dict(filename="Sample travel policy", page=i))
+                      for i, t in enumerate(SAMPLE)]
+            st.button("Try sample travel policy", type="primary", icon=":material/play_arrow:",
+                      on_click=open_documents, args=(sample, True))
+
         return
 
-    if st.sidebar.button("Change documents"):
-        for key in ("qa_docs", "qa_graph", "qa_history", "qa_sample"):
-            state.pop(key, None)
-        st.rerun()
-    if st.sidebar.button("Clear chat"):
+    st.sidebar.divider()
+    st.sidebar.button("Change documents", on_click=reset, icon=":material/swap_horiz:")
+    if st.sidebar.button("Clear chat", icon=":material/delete_outline:"):
         state.qa_history = []
+    if "qa_graph" not in state:
+        with canvas.container():
+            workflow(1)
+        try:
+            with st.spinner("Indexing document text with Mistral…"):
+                from graph_rag import RAGGraph
+                state.qa_graph = RAGGraph(state.qa_docs, k=3)
+        except Exception:
+            st.error("Indexing failed. Check Mistral credentials, service availability and quota.")
+            if st.button("Retry indexing"):
+                st.rerun()
+            return
+
+    history = state.qa_history
+    with canvas.container():
+        workflow(4 if history else 2)
     names = sorted({c["meta"]["filename"] for c in state.qa_docs})
-    st.caption("  ·  ".join(names))
-    with st.expander("Read document text"):
+    with st.expander(f"Document preview · {len(names)}"):
         for c in state.qa_docs[:100]:
-            st.caption(f"{c['meta']['filename']}  ·  Page {c['meta']['page'] + 1}")
+            st.text(f"{c['meta']['filename']}  ·  Page {c['meta']['page'] + 1}")
             st.text(c["text"])
         if len(state.qa_docs) > 100:
             st.caption("Preview limited to the first 100 chunks.")
+    st.subheader("Chat")
     suggestion = None
-    if state.qa_sample:
+    if state.qa_sample and not history:
         for q in QUESTIONS:
-            if st.button(q):
+            if st.button(q, icon=":material/arrow_outward:"):
                 suggestion = q
-    history = state.setdefault("qa_history", [])
     for row in history:
         display(*row)
-    prompt = st.chat_input("Ask about these documents", max_chars=500) or suggestion
+    prompt = st.chat_input("Ask about your documents", max_chars=500) or suggestion
     if prompt and prompt.strip():
-        row = (prompt, *answer(prompt, use_ai))
-        history.append(row)
-        display(*row)
+        with canvas.container():
+            workflow(3)
+        try:
+            with st.spinner("Finding clauses and generating an answer with Mistral…"):
+                result = state.qa_graph.run(prompt)
+        except Exception:
+            with canvas.container():
+                workflow(2)
+            st.error("Mistral could not complete this request. Check your quota and try again.")
+            st.text(prompt)
+            return
+        history.append((prompt, result["generation"], result["documents"]))
+        st.rerun()

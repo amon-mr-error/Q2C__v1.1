@@ -1,7 +1,4 @@
-"""Local document QA with FAISS and FLAN-T5.
-
-The optional Mistral backend also rewrites queries and streams tokens.
-"""
+"""Mistral document Q&A with in-memory FAISS retrieval."""
 from __future__ import annotations
 
 import os
@@ -18,7 +15,8 @@ try:
     from langchain_core.messages import BaseMessage
     from langchain_core.output_parsers import StrOutputParser
     from langchain_core.prompts import ChatPromptTemplate
-    from langchain_huggingface import HuggingFaceEmbeddings
+    from langchain_mistralai import ChatMistralAI, MistralAIEmbeddings
+    from tokenizers import Tokenizer, models, pre_tokenizers
     from langgraph.graph import END, StateGraph
 
 except ImportError:
@@ -65,89 +63,40 @@ class RAGGraph:
         relevance_threshold: float = 0.30,
     ):
         self.chunks = chunks
-        self.api_key = api_key
+        self.api_key = api_key or get_mistral_api_key()
+        if not self.api_key:
+            raise ValueError("Configure MISTRAL_API_KEY before indexing documents.")
         self.k = k
         self.search_type = search_type
         self.RELEVANCE_THRESHOLD = relevance_threshold
 
-        self.embedding_model = self._setup_embeddings()
-        self.vectorstore     = self._setup_vectorstore()
-        self.retriever       = self._setup_retriever()
-        self.local = not (api_key or os.getenv("Q2C_BACKEND") == "mistral")
-        if not self.local:
-            self.llm_fast = self._setup_llm(fast=True)
-            self.llm = self._setup_llm()
-        self.graph           = self._build_graph()
-
-    # ------------------------------------------------------------------
-    # Component setup
-    # ------------------------------------------------------------------
-
-    def _setup_embeddings(self) -> HuggingFaceEmbeddings:
-        if not hasattr(RAGGraph, "_cached_embeddings"):
-            print("[Q2C] Loading embedding model…")
-            RAGGraph._cached_embeddings = HuggingFaceEmbeddings(
-                model_name="sentence-transformers/all-MiniLM-L6-v2",
-                model_kwargs={"device": "cpu"},
-                encode_kwargs={"normalize_embeddings": True},
-            )
-        else:
-            print("[Q2C] Using cached embedding model.")
-        return RAGGraph._cached_embeddings
+        # Count bytes conservatively for batching without downloading a tokenizer.
+        alphabet = pre_tokenizers.ByteLevel.alphabet()
+        counter = Tokenizer(models.BPE({c: i for i, c in enumerate(alphabet)}, []))
+        counter.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+        self.embedding_model = MistralAIEmbeddings(
+            model="mistral-embed", api_key=self.api_key, tokenizer=counter
+        )
+        self.vectorstore = self._setup_vectorstore()
+        self.llm_fast = self._setup_llm(fast=True)
+        self.llm = self._setup_llm()
+        self.graph = self._build_graph()
 
     def _setup_vectorstore(self) -> FAISS:
         print(f"[Q2C] Building FAISS index over {len(self.chunks)} chunks…")
         texts = [c["text"]  for c in self.chunks]
         metas = [c["meta"]  for c in self.chunks]
-        return FAISS.from_texts(texts=texts, embedding=self.embedding_model, metadatas=metas)
-
-    def _setup_retriever(self):
-        if self.search_type == "mmr":
-            return self.vectorstore.as_retriever(
-                search_type="mmr",
-                search_kwargs={"k": self.k, "fetch_k": self.k * 3, "lambda_mult": 0.6},
-            )
-        return self.vectorstore.as_retriever(search_kwargs={"k": self.k})
+        return FAISS.from_texts(texts=texts, embedding=self.embedding_model, metadatas=metas, normalize_L2=True)
 
     def _setup_llm(self, fast: bool = False):
-        """
-        fast=True  → mistral-small (rewriting, quick tasks)
-        fast=False → mistral-large (answer generation)
-        """
-        api_key = self.api_key or get_mistral_api_key()
-        if api_key:
-            try:
-                from langchain_mistralai import ChatMistralAI
-
-                if fast:
-                    model_name = os.getenv("MISTRAL_FAST_MODEL", "mistral-small-latest")
-                    print(f"[Q2C] Fast LLM: {model_name}")
-                else:
-                    model_name = os.getenv("MISTRAL_MODEL", "mistral-large-latest")
-                    print(f"[Q2C] Generation LLM: {model_name}")
-
-                return ChatMistralAI(
-                    mistral_api_key=api_key,
-                    model=model_name,
-                    temperature=0,
-                    streaming=True,   # enables token-by-token streaming
-                )
-            except ImportError:
-                raise ImportError("pip install langchain-mistralai")
-
-        raise ValueError("Mistral backend selected without an API key")
-
-    # ------------------------------------------------------------------
-    # Graph Nodes
-    # ------------------------------------------------------------------
+        model = (os.getenv("MISTRAL_FAST_MODEL", "mistral-small-latest") if fast
+                 else os.getenv("MISTRAL_MODEL", "mistral-large-latest"))
+        return ChatMistralAI(api_key=self.api_key, model=model, temperature=0, streaming=True)
 
     def rewrite_query(self, state: GraphState) -> dict:
         """Node 1 — Rephrase query with the fast (small) model."""
         print("[Q2C] → rewrite_query")
         question = state["original_question"]
-        if self.local:
-            return {"question": question, "rewritten": False}
-
         prompt = ChatPromptTemplate.from_template(
             "Convert this question into a concise, keyword-rich retrieval query.\n"
             "Return ONLY the rewritten query, nothing else.\n\n"
@@ -155,16 +104,9 @@ class RAGGraph:
         )
         chain = prompt | self.llm_fast | StrOutputParser()
 
-        try:
-            rewritten = chain.invoke({"question": question}).strip()
-            if not rewritten or len(rewritten) > 300:
-                rewritten = question
-        except Exception as e:
-            print(f"[Q2C] rewrite failed ({e}), using original.")
+        rewritten = chain.invoke({"question": question}).strip()
+        if not rewritten or len(rewritten) > 300:
             rewritten = question
-
-        print(f"[Q2C]   original : {question}")
-        print(f"[Q2C]   rewritten: {rewritten}")
         return {"question": rewritten, "rewritten": rewritten != question}
 
     @staticmethod
@@ -205,7 +147,7 @@ class RAGGraph:
             filtered = [doc for doc, _ in scored_docs[:3]]
 
         # MMR diversity re-ranking: pick up to self.k diverse docs from filtered set
-        if len(filtered) > self.k:
+        if self.search_type == "mmr" and len(filtered) > self.k:
             query_embedding = self.embedding_model.embed_query(question)
             filtered = self.vectorstore.max_marginal_relevance_search_by_vector(
                 query_embedding,
@@ -217,7 +159,7 @@ class RAGGraph:
 
         # De-duplicate (same page_content can appear via MMR fetch_k overlap)
         seen, unique = set(), []
-        for doc in filtered:
+        for doc in filtered[:self.k]:
             key = doc.page_content[:120]
             if key not in seen:
                 seen.add(key)
@@ -231,15 +173,6 @@ class RAGGraph:
         print("[Q2C] → generate")
         question  = state["original_question"]
         documents = state["documents"]
-
-        if self.local:
-            from hf_rag import generate_answer, qa_prompt
-
-            if not documents:
-                return {"generation": "Not found in the provided documents."}
-            prompt = qa_prompt(question, [doc.page_content for doc in documents])
-            answer = generate_answer(os.getenv("Q2C_LOCAL_MODEL", "google/flan-t5-small"), prompt)
-            return {"generation": answer}
 
         if documents:
             context_parts = []
@@ -325,43 +258,11 @@ class RAGGraph:
         rewritten_q = rewrite["question"]
         rewritten = rewrite["rewritten"]
 
-        # ── Phase 2: retrieve + score-filter ─────────────────────────
-        fetch_k = self.k * 3
-        scored_docs = self.vectorstore.similarity_search_with_score(
-            rewritten_q, k=fetch_k
-        )
-        # Normalise scores to [0, 1] before thresholding
-        filtered = [d for d, s in scored_docs if self._normalize_score(s) >= self.RELEVANCE_THRESHOLD]
-        if not filtered:
-            filtered = [d for d, _ in scored_docs[:3]]
-
-        # MMR diversity re-ranking on filtered set
-        if len(filtered) > self.k:
-            query_embedding = self.embedding_model.embed_query(rewritten_q)
-            filtered = self.vectorstore.max_marginal_relevance_search_by_vector(
-                query_embedding,
-                k=self.k,
-                fetch_k=len(filtered),
-                lambda_mult=0.6,
-            )
-
-        # De-duplicate
-        seen, documents = set(), []
-        for doc in filtered:
-            key = doc.page_content[:120]
-            if key not in seen:
-                seen.add(key)
-                documents.append(doc)
+        documents = self.retrieve_and_filter({"question": rewritten_q})["documents"]
 
         # Yield metadata so UI can render source panel immediately
         yield {"type": "meta", "rewritten": rewritten, "question": rewritten_q,
                "documents": documents}
-
-        if self.local:
-            result = self.generate({"original_question": question, "documents": documents})
-            yield {"type": "token", "content": result["generation"]}
-            yield {"type": "done"}
-            return
 
         # ── Phase 3: streaming generation ────────────────────────────
         if documents:

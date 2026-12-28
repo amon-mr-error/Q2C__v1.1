@@ -18,14 +18,23 @@ from ingest import ingest_pdf, extract_text_from_pdf
 # -----------------------------------------------------------------------------
 st.set_page_config(
     page_title="Query2Clause | PDF Q&A",
-    page_icon="📄",
+    page_icon=":material/account_tree:",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="auto"
 )
 
 
-if st.sidebar.radio("Workspace", ["PDF assistant", "Document tools"]) == "PDF assistant":
-    from assistant_ui import render
+from pathlib import Path
+from assistant_ui import render, open_documents
+from mistral_keys import get_mistral_api_key
+
+st.html("<style>" + Path(__file__).with_name("ux.css").read_text() + "</style>")
+st.sidebar.markdown('<div class="brand"><b>Q</b> Query2Clause</div>', unsafe_allow_html=True)
+page = st.sidebar.radio("Workspace", ["PDF assistant", "Document tools"], key="workspace")
+if not get_mistral_api_key():
+    st.error("Mistral key missing. Set MISTRAL_API_KEY in the server environment and restart.")
+    st.stop()
+if page == "PDF assistant":
     render()
     st.stop()
 
@@ -61,7 +70,7 @@ def create_text_export(chunks: List[Dict]) -> str:
 # -----------------------------------------------------------------------------
 # Sidebar - Configuration
 # -----------------------------------------------------------------------------
-st.sidebar.header("⚙️ Configuration")
+st.sidebar.header("Configuration")
 
 st.sidebar.subheader("Chunking Parameters")
 
@@ -85,33 +94,21 @@ overlap = st.sidebar.slider(
 
 # Validation
 if overlap >= chunk_size:
-    st.sidebar.error(f"⚠️ Overlap ({overlap}) must be smaller than chunk size ({chunk_size})")
+    st.sidebar.error(f"⚠Overlap ({overlap}) must be smaller than chunk size ({chunk_size})")
 else:
     st.sidebar.success(f"✓ Valid configuration")
 
 st.sidebar.subheader("PDF Password (Optional)")
 password = st.sidebar.text_input("Password for encrypted PDFs", type="password")
 
-st.sidebar.markdown("---")
-st.sidebar.markdown("### About")
-st.sidebar.info(
-    "**Q2C PDF Ingestion**\n\n"
-    "Upload PDF files, extract text, and create chunks for embedding models.\n\n"
-    "Built with ❤️ using Streamlit"
-)
-
-
-# -----------------------------------------------------------------------------
-# Main Content Area
-# -----------------------------------------------------------------------------
-st.title("📄 Q2C PDF Ingestion")
+st.title("Document tools")
 st.markdown("Extract text from PDFs and create overlapping text chunks for downstream processing.")
 
 
 # -----------------------------------------------------------------------------
 # File Upload Section
 # -----------------------------------------------------------------------------
-st.subheader("📤 Upload PDFs")
+st.subheader("Upload PDFs")
 
 uploaded_files = st.file_uploader(
     "Drag and drop PDF files here",
@@ -132,7 +129,7 @@ if uploaded_files:
 # -----------------------------------------------------------------------------
 # Processing Section
 # -----------------------------------------------------------------------------
-st.subheader("🚀 Process PDFs")
+st.subheader("Process PDFs")
 
 if uploaded_files:
     process_button = st.button(
@@ -190,11 +187,11 @@ if uploaded_files:
             st.session_state['processed'] = True
 
         except Exception as e:
-            st.error(f"❌ Error processing PDFs: {str(e)}")
+            st.error(f"Error processing PDFs: {str(e)}")
             st.session_state['processed'] = False
 
 else:
-    st.info("👆 Upload PDF files to get started")
+    st.info("Upload PDF files to get started")
 
 
 # -----------------------------------------------------------------------------
@@ -222,7 +219,7 @@ if 'processed' in st.session_state and st.session_state['processed']:
         st.metric("Avg Chunk Size", f"{avg_chunk_size:.0f} chars")
 
     # Create tabs for different views
-    tab1, tab2, tab3, tab4 = st.tabs(["📋 Chunks Table", "📄 Page View", "🔍 Search", "💾 Export"])
+    tab1, tab2, tab3, tab4 = st.tabs(["Chunks Table", "Page View", "Search", "Export"])
 
     # Tab 1: Chunks Table
     with tab1:
@@ -288,7 +285,7 @@ if 'processed' in st.session_state and st.session_state['processed']:
 
     # Tab 3: Search
     with tab3:
-        st.markdown("### 🔍 Search Chunks")
+        st.markdown("### Search Chunks")
 
         search_query = st.text_input("Search in all chunks", placeholder="Enter search term...")
 
@@ -324,7 +321,7 @@ if 'processed' in st.session_state and st.session_state['processed']:
 
     # Tab 4: Export
     with tab4:
-        st.markdown("### 💾 Export Options")
+        st.markdown("### Export Options")
 
         col1, col2, col3 = st.columns(3)
 
@@ -361,7 +358,7 @@ if 'processed' in st.session_state and st.session_state['processed']:
         with col3:
             txt_data = create_text_export(chunks)
             st.download_button(
-                label="📄 Download as TXT",
+                label="Download as TXT",
                 data=txt_data,
                 file_name="pdf_full_text.txt",
                 mime="text/plain",
@@ -372,76 +369,7 @@ if 'processed' in st.session_state and st.session_state['processed']:
         with st.expander("Preview Export Data"):
             st.json(chunks[0] if chunks else {}, expanded=False)
 
-    # Tab 5 / RAG QA integration (optional)
-    with st.expander("🤖 RAG QA (Retrieval-Augmented Generation)", expanded=False):
-        st.markdown(
-            "Use an embedding model + FAISS + a text2text generator to answer questions grounded in the uploaded PDFs."
-        )
 
-        rag_enabled = st.checkbox("Enable RAG features (requires optional packages)")
-        if rag_enabled:
-            try:
-                import hf_rag
-
-                embed_model_name = "sentence-transformers/all-MiniLM-L6-v2"
-                gen_model_name = "google/flan-t5-small"
-                top_k = st.number_input("Top-k retrieval", min_value=1, max_value=10, value=4)
-                device = -1
-
-                if st.button("Build RAG Index"):
-                    try:
-                        with st.spinner("Building embeddings and FAISS index (may take a while)..."):
-                            idx, texts, metas, dim = hf_rag.build_faiss_index(chunks, embed_model_name=embed_model_name)
-                            st.session_state['rag_index'] = idx
-                            st.session_state['rag_texts'] = texts
-                            st.session_state['rag_metas'] = metas
-                            st.session_state['rag_embed_model'] = embed_model_name
-                            st.success(f"Index built (dim={dim}). Ready to answer queries.")
-                    except Exception as e:
-                        st.error(f"Error building index: {e}")
-
-                query = st.text_input("Ask a question about the uploaded PDFs")
-                if st.button("Ask") and query:
-                    if 'rag_index' not in st.session_state:
-                        st.error("RAG index not built yet. Click 'Build RAG Index' first.")
-                    else:
-                        try:
-                            with st.spinner("Retrieving passages..."):
-                                results = hf_rag.retrieve(
-                                    st.session_state['rag_index'],
-                                    st.session_state['rag_texts'],
-                                    st.session_state['rag_metas'],
-                                    query,
-                                    embedder=None,
-                                    embed_model_name=st.session_state.get('rag_embed_model', embed_model_name),
-                                    k=top_k,
-                                )
-
-                            prompt = hf_rag.qa_prompt(query, [text for text, _, _ in results])
-
-                            with st.spinner("Generating answer..."):
-                                answer = hf_rag.generate_answer(gen_model_name, prompt, device=device)
-
-                            st.markdown("### Answer")
-                            st.write(answer)
-
-                            st.markdown("### Retrieved Passages (top-k)")
-                            for text, meta, score in results:
-                                st.markdown(f"- Page {meta.get('page', '?')+1} — score {score:.4f}")
-                                st.text(text)
-
-                        except Exception as e:
-                            st.error(f"Error during RAG query: {e}")
-
-            except Exception as e:
-                st.error(f"Optional RAG dependencies are not available: {e}")
-
-
-# -----------------------------------------------------------------------------
-# Footer
-# -----------------------------------------------------------------------------
-st.markdown("---")
-st.markdown(
-    "*Q2C PDF Ingestion - Built with Streamlit*",
-    help="Version 1.0.0"
-)
+    st.caption("Opening chat sends extracted text to Mistral for embedding. Questions and source passages also go to Mistral.")
+    st.button("Open in PDF assistant", type="primary", disabled=not chunks,
+              on_click=open_documents, args=(chunks, False))

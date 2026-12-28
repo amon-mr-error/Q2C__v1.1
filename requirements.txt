@@ -1,23 +1,19 @@
 # Streamlit App
-streamlit>=1.38.0
+streamlit>=1.45.0
 python-dotenv>=1.0.0
 pandas>=2.2.0
 numpy>=1.26.0
 PyPDF2>=3.0.0
 
-# ML & Local RAG
-sentence-transformers>=3.0.0
+# Vector search
 faiss-cpu>=1.8.0
-transformers>=4.41.0
-accelerate>=0.30.0
 
 # LangChain Ecosystem — 0.3.x series (required for MMR retriever + LCEL updates)
 langchain>=0.3.0,<0.4.0
 langchain-community>=0.3.0,<0.4.0
 langchain-core>=0.3.0,<0.4.0
 langchain-text-splitters>=0.3.0,<0.4.0
-langchain-huggingface>=0.1.0
-langchain-mistralai>=0.2.0
+langchain-mistralai>=0.2.0,<0.3
 langgraph>=0.2.0
 
-scikit-learn>=1.4
+tokenizers>=0.19
