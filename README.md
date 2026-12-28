@@ -32,7 +32,7 @@ Configure environment variables or a private .env file. On Streamlit Cloud use r
 GEMINI_API_KEY=your_key_here
 ```
 
-Create a key in [Google AI Studio](https://aistudio.google.com/apikey) for a Free Tier project without billing. Quotas apply. The sidebar accepts a session key when the server has no key. Only enter a key on a server you trust. Google may use free-tier content to improve products. Avoid confidential documents. Both models use Google's API through its OpenAI-compatible endpoint.
+Create a key in [Google AI Studio](https://aistudio.google.com/apikey) for a Free Tier project without billing. Quotas apply. Set GEMINI_API_KEY once in the project .env for local use and in App settings → Secrets for Streamlit Cloud. All visitors share the configured project quota. Google may use free-tier content to improve products. Avoid confidential documents. Both models use Google's API through its OpenAI-compatible endpoint.
 
 ```bash
 streamlit run app.py

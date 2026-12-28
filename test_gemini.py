@@ -48,12 +48,12 @@ class GeminiTests(unittest.TestCase):
         self.assertEqual(app.button[0].label, "Try sample travel policy")
 
     @patch("gemini_config.get_api_key", return_value="")
-    def test_session_key(self, key):
+    def test_no_manual_key_prompt(self, key):
         from streamlit.testing.v1 import AppTest
         app = AppTest.from_file("app.py").run()
-        app.sidebar.text_input[0].set_value("dummy").run()
         self.assertFalse(app.exception)
-        self.assertEqual(app.button[0].label, "Try sample travel policy")
+        self.assertFalse(app.sidebar.text_input)
+        self.assertIn("GEMINI_API_KEY", app.error[0].value)
 
     def test_google_transport(self):
         import json
