@@ -84,3 +84,8 @@ class GeminiTests(unittest.TestCase):
             graph = RAGGraph([{"text": "Hotel", "meta": {"page": 0}}], api_key="dummy")
             self.assertEqual(graph.run("What?")["generation"], "Hotel")
         self.assertEqual(calls, [EMBED_MODEL, CHAT_MODEL, EMBED_MODEL, CHAT_MODEL])
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "", "Gemini_API_Key": "dummy"})
+    def test_mixed_case_secret(self):
+        from gemini_config import get_api_key
+        self.assertEqual(get_api_key(), "dummy")
