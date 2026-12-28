@@ -42,7 +42,7 @@ class GeminiTests(unittest.TestCase):
         app.button[0].click().run()
         app.chat_input[0].set_value("When?").run()
         self.assertFalse(app.exception)
-        self.assertIn("30 days", [item.value for item in app.text])
+        self.assertIn("30 days", str(app.session_state["qa_history"]))
         app.sidebar.button[0].click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.button[0].label, "Try sample travel policy")
@@ -89,3 +89,14 @@ class GeminiTests(unittest.TestCase):
     def test_mixed_case_secret(self):
         from gemini_config import get_api_key
         self.assertEqual(get_api_key(), "dummy")
+
+    def test_answer_formatting(self):
+        from assistant_ui import answer_html
+        from langchain_core.documents import Document
+
+        source = Document(page_content="Policy", metadata={"filename": "test.pdf", "page": 0})
+        html = answer_html("* **Cover** (Source — test.pdf, Page 1)\n* <script>x</script> ![x](https://example.org)", [source])
+        self.assertIn("<strong>Cover</strong>", html)
+        self.assertIn('<span class="cite">p. 1</span>', html)
+        self.assertNotIn("<script>", html)
+        self.assertNotIn("<img", html)
